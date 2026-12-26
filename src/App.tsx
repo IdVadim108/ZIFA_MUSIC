@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, CSSProperties, TouchEvent } from 'react'
 import {
-  ArrowLeft, AudioLines, ChevronRight, CirclePlus, CloudRain, Download,
+  ArrowLeft, AudioLines, ChevronRight, CirclePlus, CloudRain, Download, ExternalLink,
   FolderOpen, Heart, House, Leaf, Library, Moon, MoreHorizontal, Music2,
-  Pause, Play, Repeat, Search, Shuffle, SkipBack, SkipForward, Sun, X, Zap,
+  Pause, Play, Repeat, Search, Shuffle, SkipBack, SkipForward, Sun, Trash2, X, Zap,
 } from 'lucide-react'
 import './App.css'
+import {
+  readStoredTracks, saveStoredTrack, deleteStoredTrack, saveDuration,
+  readLocalFile, fileId, supportedFile,
+} from './musicStorage'
+import type { StoredTrack } from './musicStorage'
+import { readOnlineFavorites, writeOnlineFavorites } from './onlineSearch'
+import { useCatalogSearch } from './useCatalogSearch'
+import type { OnlineSource, OnlineTrack } from './onlineSearch'
 
 type Mood = 'all' | 'calm' | 'energy' | 'sad' | 'love' | 'focus' | 'sleep'
 type Track = {
   id: string; title: string; artist: string; album: string;
   source: string; mood: Mood; color: string; duration: number; url?: string
+  artwork?: string; stored?: boolean; size?: number; fileName?: string
 }
 type Screen = 0 | 1 | 2
 type Collection = 'favorites' | 'albums' | 'files'
@@ -49,7 +58,20 @@ function Cover({ track, large = false }: { track: Track; large?: boolean }) {
   return <div className={'cover' + (large ? ' cover-large' : '')}
     style={{ '--cover-color': track.color } as CSSProperties} aria-hidden="true">
     <span className="cover-disc"><Music2 size={large ? 40 : 19} strokeWidth={1.4}/></span>
+    {track.artwork && <img key={track.artwork} className="cover-image" src={track.artwork} alt="" onError={e => { e.currentTarget.hidden = true }} />}
   </div>
+}
+
+function localTrack(record: StoredTrack, stored: boolean, urls: string[]): Track {
+  const url = URL.createObjectURL(record.audio)
+  const artwork = record.artwork ? URL.createObjectURL(record.artwork) : undefined
+  urls.push(url)
+  if (artwork) urls.push(artwork)
+  return {
+    id: record.id, title: record.title, artist: record.artist, album: record.album,
+    source: 'Мои файлы', mood: 'all', color: record.color, duration: record.duration,
+    url, artwork, stored, size: record.size, fileName: record.fileName,
+  }
 }
 
 function App() {
@@ -60,6 +82,9 @@ function App() {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [source, setSource] = useState('Все')
+  const [audiusRetry, retryAudius] = useState(0)
+  const [appleRetry, retryApple] = useState(0)
+  const [onlineFavorites, setOnlineFavorites] = useState<OnlineTrack[]>(readOnlineFavorites)
   const [favorites, setFavorites] = useState<string[]>(readFavorites)
   const [collection, setCollection] = useState<Collection>('favorites')
   const [album, setAlbum] = useState<string | null>(null)
@@ -70,6 +95,11 @@ function App() {
   const [repeat, setRepeat] = useState(false)
   const [menu, setMenu] = useState<Track | null>(null)
   const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [importing, setImporting] = useState(false)
+  const [importStatus, setImportStatus] = useState('')
+  const importLock = useRef(false)
+  const activeTrackId = useRef(demo[0].id)
   const audio = useRef<HTMLAudioElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const start = useRef<{ x: number; y: number } | null>(null)
@@ -79,15 +109,43 @@ function App() {
   useEffect(() => {
     try { localStorage.setItem('zifa.v1.favorites', JSON.stringify(favorites)) } catch { /* private mode */ }
   }, [favorites])
+  // Restore local audio files from IndexedDB without autoplay.
   useEffect(() => {
+    let cancelled = false
     const player = audio.current
     const objectUrls = urls.current
+    void readStoredTracks().then(records => {
+      if (cancelled) return
+      const restored = records.map(record => localTrack(record, true, objectUrls))
+      setTracks([...restored, ...demo])
+      if (restored.length) {
+        let last = ''
+        try { last = localStorage.getItem('zifa.v1.lastTrack') || '' } catch { /* private mode */ }
+        const next = restored.find(t => t.id === last) ?? restored[0]
+        activeTrackId.current = next.id
+        setCurrent(next); setLength(next.duration); setElapsed(0)
+        if (player && next.url) player.src = next.url
+      }
+    }).catch(() => {
+      if (!cancelled) setNotice('Локальная медиатека недоступна. Проверь настройки хранилища браузера.')
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => {
+      cancelled = true
       player?.pause()
       objectUrls.forEach(url => URL.revokeObjectURL(url))
+      objectUrls.length = 0
       window.clearTimeout(noticeTimer.current)
     }
   }, [])
+
+  const searchTerm = query.trim()
+  const showLocal = source === 'Все' || source === 'Мои файлы'
+  const showAudius = source === 'Все' || source === 'Audius'
+  const showApple = source === 'Все' || source === 'Apple Music'
+  const audius = useCatalogSearch('Audius', searchTerm, screen === 0 && showAudius, audiusRetry)
+  const apple = useCatalogSearch('Apple Music', searchTerm, screen === 0 && showApple, appleRetry)
 
   const toast = (message: string) => {
     setNotice(message)
@@ -102,18 +160,34 @@ function App() {
       ? previous.filter(id => id !== track.id) : [...previous, track.id])
   }
 
-  const select = (track: Track) => {
+  const saveOnline = (track: OnlineTrack) => {
+    const exists = onlineFavorites.some(t => t.id === track.id)
+    const next = exists ? onlineFavorites.filter(t => t.id !== track.id) : [track, ...onlineFavorites]
+    try {
+      writeOnlineFavorites(next)
+      setOnlineFavorites(next)
+      toast(exists ? 'Удалено из избранного.' : 'Добавлено в избранное. Для прослушивания нужен интернет.')
+    } catch {
+      toast('Не удалось сохранить ссылку. Проверь доступ к хранилищу браузера.')
+    }
+  }
+
+  const select = (track: Track, autoplay = true) => {
     const player = audio.current
+    activeTrackId.current = track.id
     setCurrent(track); setElapsed(0); setLength(track.duration); setPlaying(false)
+    if (track.stored) {
+      try { localStorage.setItem('zifa.v1.lastTrack', track.id) } catch { /* private mode */ }
+    }
     if (!player) return
     player.pause()
     if (!track.url) {
       player.removeAttribute('src'); player.load()
-      toast('Демо-трек без аудио. Добавь собственный файл для прослушивания.')
+      if (autoplay) toast('Демо-трек без аудио. Добавь собственный файл для прослушивания.')
       return
     }
     player.src = track.url
-    void player.play().catch(() => toast('Не удалось воспроизвести файл. Проверь его формат.'))
+    if (autoplay) void player.play().catch(() => toast('Не удалось воспроизвести файл. Проверь его формат.'))
   }
   const playPause = () => {
     const player = audio.current
@@ -137,32 +211,57 @@ function App() {
     audio.current.currentTime = seconds
     setElapsed(seconds)
   }
-  const importFiles = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? [])
-    const added: Track[] = files
-      .filter(file => file.type.startsWith('audio/') || /\.(mp3|flac|m4a|aac|wav|ogg)$/i.test(file.name))
-      .map((file, index) => {
-        const name = file.name.replace(/\.[^.]+$/, '')
-        const parts = name.split(' - ')
-        const url = URL.createObjectURL(file)
-        urls.current.push(url)
-        return {
-          id: 'local:' + file.name + ':' + file.size + ':' + file.lastModified,
-          title: parts.length > 1 ? parts.slice(1).join(' - ') : name,
-          artist: parts.length > 1 ? parts[0] : 'Личный файл',
-          album: 'Мои файлы', source: 'Мои файлы', mood: 'all',
-          color: ['#c2cbb8','#d7c0a5','#b8c5cc'][index % 3],
-          duration: 0, url,
-        }
-      })
-    const unique = added.filter((t,i) => !tracks.some(old => old.id === t.id) && added.findIndex(a => a.id === t.id) === i)
-    if (unique.length) {
-      setTracks(prev => [...unique, ...prev])
-      setMood('all'); setQuery(''); setExpanded(false); setScreen(0)
-      select(unique[0])
-      toast('Добавлено файлов: ' + unique.length + '. Пока они доступны в этой сессии.')
-    } else toast('Новых поддерживаемых файлов нет.')
+  const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []).filter(supportedFile)
     event.target.value = ''
+    if (importLock.current || loading) return
+    const known = new Set(tracks.map(t => t.id))
+    const pending = files.filter(file => {
+      const id = fileId(file)
+      if (known.has(id)) return false
+      known.add(id)
+      return true
+    })
+    if (!pending.length) { toast('Новых поддерживаемых файлов нет.'); return }
+    importLock.current = true
+    setImporting(true)
+    const added: Track[] = []
+    let unsaved = 0
+    try {
+      for (const [index, file] of pending.entries()) {
+        setImportStatus(`Добавление музыки: ${index + 1} из ${pending.length}`)
+        const record = await readLocalFile(file, ['#c2cbb8','#d7c0a5','#b8c5cc'][index % 3])
+        let stored = true
+        try { await saveStoredTrack(record) } catch { stored = false; unsaved++ }
+        added.push(localTrack(record, stored, urls.current))
+      }
+      setTracks(prev => [...added, ...prev])
+      setMood('all'); setQuery(''); setExpanded(false); setScreen(0)
+      // A file import is asynchronous. Select without starting sound; clicking a track starts playback.
+      if (activeTrackId.current.startsWith('d')) select(added[0], false)
+      toast(unsaved
+        ? `Добавлено: ${added.length}. Не сохранено в памяти: ${unsaved}. Эти файлы доступны только до перезагрузки.`
+        : `Добавлено и сохранено на устройстве: ${added.length}.`)
+    } catch {
+      if (added.length) setTracks(prev => [...added, ...prev])
+      toast('Не удалось обработать часть файлов. Попробуй добавить их по одному.')
+    } finally {
+      setImporting(false); setImportStatus(''); importLock.current = false
+    }
+  }
+
+  const removeLocalTrack = async (track: Track) => {
+    if (!track.url || !window.confirm(`Удалить «${track.title}» из ZIFA MUSIC? Исходный файл на устройстве останется.`)) return
+    try {
+      if (track.stored) await deleteStoredTrack(track.id)
+      if (activeTrackId.current === track.id) select(tracks.find(t => t.id !== track.id && t.url) ?? demo[0], false)
+      setTracks(prev => prev.filter(t => t.id !== track.id))
+      setFavorites(prev => prev.filter(id => id !== track.id))
+      for (const url of [track.url, track.artwork]) {
+        if (url) { URL.revokeObjectURL(url); const i = urls.current.indexOf(url); if (i >= 0) urls.current.splice(i, 1) }
+      }
+      setMenu(null); toast('Трек удалён из медиатеки.')
+    } catch { toast('Не удалось удалить файл. Попробуй ещё раз.') }
   }
   const onTouchStart = (event: TouchEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('input, button, .mood-rail')) { start.current = null; return }
@@ -178,10 +277,11 @@ function App() {
     }
   }
 
-  const text = query.trim().toLocaleLowerCase()
-  const matched = tracks.filter(t => (!text || [t.title,t.artist,t.album,t.source,moods.find(m=>m.id===t.mood)?.label ?? '']
-    .join(' ').toLocaleLowerCase().includes(text)) && (source === 'Все' || t.source === source))
-  const visible = text ? matched : tracks.filter(t => mood === 'all' || t.mood === mood)
+  const text = searchTerm.toLocaleLowerCase()
+  const matched = tracks.filter(t => t.url && (!text || [t.title,t.artist,t.album,t.source]
+    .join(' ').toLocaleLowerCase().includes(text)))
+  const hasRealTracks = tracks.some(t => t.url) || onlineFavorites.length > 0
+  const visible = tracks.filter(t => (hasRealTracks ? !!t.url : true) && (mood === 'all' || t.mood === mood))
   const albums = [...new Set(tracks.map(t => t.album))]
   const libraryTracks = collection === 'favorites' ? tracks.filter(t => favorites.includes(t.id))
     : collection === 'files' ? tracks.filter(t => t.url)
@@ -192,7 +292,7 @@ function App() {
       <Cover track={track}/>
       <div className="track-info"><strong>{track.title}</strong><small>{track.artist}</small>
         <span className="source-line"><i className={'source-dot ' + (track.url ? 'local' : track.source.toLowerCase())}/>
-          {track.url ? 'Личный файл' : track.source + ' · демо'}</span>
+          {track.url ? (track.stored ? 'На устройстве' : 'Только в этой сессии') : track.source + ' · демо'}</span>
       </div>
       {track.id === current.id && playing && <AudioLines size={17} className="accent"/>}
       <span className="track-time">{track.duration ? clock(track.duration) : '—'}</span>
@@ -202,8 +302,47 @@ function App() {
     <button className="icon-button tiny" onClick={() => setMenu(track)} aria-label="Действия с треком"><MoreHorizontal size={19}/></button>
   </div>
 
+  const onlineRow = (track: OnlineTrack) => {
+    const liked = onlineFavorites.some(t => t.id === track.id)
+    return <div key={track.id} className="online-row">
+      <a className="online-track-link" href={track.href} target="_blank" rel="noopener noreferrer"
+        aria-label={`Открыть ${track.title} в ${track.source}`}>
+        <div className={'cover online-cover '+(track.source === 'Apple Music'?'apple-cover':'')}>
+          <span className="cover-disc"><Music2 size={19} strokeWidth={1.4}/></span>
+          {track.artwork && <img key={track.artwork} className="cover-image" src={track.artwork} alt="" loading="lazy"
+            onError={e => {e.currentTarget.hidden = true}}/>}
+        </div>
+        <div className="track-info">
+          <strong>{track.title}</strong><small>{track.artist}</small>
+          <span className="source-line"><i className={'source-dot '+(track.source === 'Audius'?'audius':'apple')}/>{track.source} · онлайн</span>
+        </div>
+        <span className="track-time">{track.duration ? clock(track.duration) : '—'}</span>
+        <span className="online-external" title={`Открыть в ${track.source}`}><ExternalLink size={17}/></span>
+      </a>
+      <button className={'icon-button tiny '+(liked?'liked':'')} onClick={()=>saveOnline(track)}
+        aria-label={`${liked?'Удалить из избранного':'Добавить в избранное'}: ${track.title}`} aria-pressed={liked}>
+        <Heart size={19} fill={liked?'currentColor':'none'}/>
+      </button>
+    </div>
+  }
+
+  const catalogGroup = (name: OnlineSource, state: ReturnType<typeof useCatalogSearch>, retry: () => void) =>
+    <div className="search-group">
+      <div className="search-group-title">
+        <span className="online-source"><i className={'source-dot '+(name==='Audius'?'audius':'apple')}/>{name}</span>
+        {state.status==='ready' && <span>{state.tracks.length}</span>}
+      </div>
+      {searchTerm.length < 2 ? <p className="search-empty">Введи минимум два символа.</p> :
+        state.status==='error' ? <div className="search-status"><p>{state.error}</p><button className="text-button" onClick={retry}>Повторить</button></div> :
+        state.status!=='ready' ? <div className="search-status" role="status"><span className="search-spinner"/>Ищем в {name}…</div> :
+        state.tracks.length ? <>
+          {(expanded ? state.tracks : state.tracks.slice(0,5)).map(onlineRow)}
+          {!expanded && state.tracks.length>5 && <button className="import-button" onClick={()=>setExpanded(true)}>Все результаты {name} <ChevronRight size={16}/></button>}
+        </> : <p className="search-empty">Ничего не найдено в {name}.</p>}
+    </div>
+
   return <div className="app-shell">
-    <input ref={input} type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg" multiple hidden onChange={importFiles}/>
+    <input ref={input} type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden disabled={loading || importing} onChange={event => { void importFiles(event) }}/>
     <audio ref={audio} loop={repeat} preload="metadata"
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
       onTimeUpdate={() => setElapsed(audio.current?.currentTime ?? 0)}
@@ -211,7 +350,10 @@ function App() {
         const duration = audio.current?.duration ?? 0
         if (Number.isFinite(duration)) {
           setLength(duration)
-          setTracks(prev => prev.map(t => t.id === current.id ? {...t,duration} : t))
+          const id = activeTrackId.current
+          setTracks(prev => prev.map(t => t.id === id ? {...t,duration} : t))
+          setCurrent(prev => prev.id === id ? {...prev,duration} : prev)
+          if (id.startsWith('local:')) void saveDuration(id, duration).catch(() => { /* optional cache */ })
         }
       }}
       onEnded={() => { setPlaying(false); if (!repeat) step(1) }}
@@ -221,7 +363,7 @@ function App() {
       {screen === 0 && <>
         <header className="topbar">
           <div className="wordmark"><span className="brand-mark"><AudioLines size={21}/></span>ZIFA <span>MUSIC</span></div>
-          <button className="icon-button" title="Добавить музыку" onClick={() => input.current?.click()}><CirclePlus size={24}/></button>
+          <button className="icon-button" title="Добавить музыку" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={24}/></button>
         </header>
         <form className="search" onSubmit={event => { event.preventDefault(); setExpanded(true) }}>
           {expanded && <button type="button" className="icon-button" onClick={() => setExpanded(false)} aria-label="Назад"><ArrowLeft size={19}/></button>}
@@ -232,22 +374,39 @@ function App() {
         {expanded || text ? <section className="search-results">
           <div className="section-heading"><h1>{expanded ? 'Результаты поиска' : 'Быстрый поиск'}</h1>
             {!expanded && <button className="text-button" onClick={() => setExpanded(true)}>Все <ChevronRight size={16}/></button>}</div>
-          {expanded && <div className="chips">{['Все','Jamendo','Audius','SoundCloud','Мои файлы'].map(s =>
-            <button key={s} className={s===source?'active':''} onClick={() => setSource(s)}>{s}</button>)}</div>}
-          <p className="hint">Поиск по локальной и тестовой коллекции. Онлайн-каталоги ещё не подключены.</p>
-          {(expanded ? matched : matched.slice(0,5)).map(row)}
-          {!matched.length && <div className="empty">Ничего не найдено. Попробуй другой запрос.</div>}
+          <div className="chips search-chips">{['Все','Мои файлы','Audius','Apple Music'].map(s =>
+            <button key={s} className={s===source?'active':''} onClick={() => setSource(s)}>{s}</button>)}</div>
+          {showLocal && <div className="search-group">
+            <div className="search-group-title">На устройстве <span>{matched.length}</span></div>
+            {(expanded ? matched : matched.slice(0,3)).map(row)}
+            {!matched.length && <p className="search-empty">Нет совпадений в личных файлах.</p>}
+          </div>}
+          {(showAudius || showApple) && searchTerm.length>=2 && <p className="hint online-hint">Сердечко — сохранить. Нажатие на трек — открыть в музыкальном сервисе.</p>}
+          {showAudius && catalogGroup('Audius',audius,()=>retryAudius(n=>n+1))}
+          {showApple && catalogGroup('Apple Music',apple,()=>retryApple(n=>n+1))}
+          {source==='Все' && searchTerm.length>=2 && <div className="search-group external-search">
+            <div className="search-group-title">Искать также на сайтах</div>
+            {[
+              ['YouTube Music','https://music.youtube.com/search?q='],
+              ['Spotify','https://open.spotify.com/search/'],
+              ['SoundCloud','https://soundcloud.com/search/sounds?q='],
+            ].map(([name,url])=><a key={name} href={url+encodeURIComponent(searchTerm)} target="_blank" rel="noopener noreferrer">{name}<ExternalLink size={15}/></a>)}
+          </div>}
         </section> : <div className="home-layout">
           <aside className="mood-rail" aria-label="Настроение">
             {moods.map(({id,label,Icon}) => <button key={id} className={'mood-button '+(mood === id ? 'active' : '')}
               onClick={() => setMood(id)} title={label}><Icon size={22} strokeWidth={1.65}/><span>{label}</span></button>)}
           </aside>
           <section className="track-list">
-            <div className="section-heading"><h1>{mood==='all'?'Моя музыка':moods.find(m=>m.id===mood)?.label}</h1><span className="count">{visible.length}</span></div>
-            <p className="hint">Демо-коллекция и добавленные файлы</p>
+            <div className="section-heading"><h1>{mood==='all'?'Моя музыка':moods.find(m=>m.id===mood)?.label}</h1><span className="count">{visible.length + (mood==='all'?onlineFavorites.length:0)}</span></div>
+            <p className="hint">{loading ? 'Загрузка медиатеки…' : importing ? importStatus : hasRealTracks ? 'Личные файлы и сохранённые треки' : 'Демо-коллекция'}</p>
             {visible.map(row)}
-            {!visible.length && <div className="empty">В этой подборке пока нет музыки.</div>}
-            <button className="import-button" onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить свои MP3 / FLAC</button>
+            {mood==='all' && onlineFavorites.length>0 && <div className="saved-online-group">
+              <div className="search-group-title">Сохранённые онлайн <span>{onlineFavorites.length}</span></div>
+              {onlineFavorites.map(onlineRow)}
+            </div>}
+            {!visible.length && !(mood==='all' && onlineFavorites.length) && <div className="empty">В этой подборке пока нет музыки.</div>}
+            <button className="import-button" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить свои MP3 / FLAC</button>
           </section>
         </div>}
       </>}
@@ -260,7 +419,7 @@ function App() {
           <Cover track={current} large/>
           <div className="song-heading"><div><h1>{current.title}</h1><p>{current.artist}</p></div>
             <button className={'icon-button '+(favorites.includes(current.id)?'liked':'')} onClick={() => like(current)} aria-label="Избранное"><Heart size={26} fill={favorites.includes(current.id)?'currentColor':'none'}/></button></div>
-          <div className="track-origin">{current.url?'Личный файл':current.source+' · демонстрационный трек без аудио'}</div>
+          <div className="track-origin">{current.url ? (current.stored ? 'Личный файл · на устройстве' : 'Личный файл · только в этой сессии') : current.source+' · демонстрационный трек без аудио'}</div>
           <input aria-label="Перемотка" className="seek" type="range" min={0} max={length || 1}
             value={Math.min(elapsed,length || 1)} disabled={!current.url} onChange={event => seek(Number(event.target.value))}/>
           <div className="times"><span>{clock(elapsed)}</span><span>{clock(length)}</span></div>
@@ -271,27 +430,33 @@ function App() {
             <button className="icon-button" onClick={() => step(1)} aria-label="Следующий"><SkipForward size={28} fill="currentColor"/></button>
             <button className={'icon-button '+(repeat?'accent':'')} onClick={() => setRepeat(!repeat)} aria-label="Повтор" aria-pressed={repeat}><Repeat size={22}/></button>
           </div>
-          {!current.url && <button className="import-button" onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить настоящий аудиофайл</button>}
+          {!current.url && <button className="import-button" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить настоящий аудиофайл</button>}
         </div>
       </section>}
       {screen === 2 && <section className="library-screen">
-        <header className="topbar"><h1>Моя музыка</h1><button className="icon-button" onClick={() => input.current?.click()} title="Добавить файлы"><CirclePlus size={24}/></button></header>
+        <header className="topbar"><h1>Моя музыка</h1><button className="icon-button" disabled={loading || importing} onClick={() => input.current?.click()} title="Добавить файлы"><CirclePlus size={24}/></button></header>
         <div className="chips library-chips">
           {([{id:'favorites',label:'Избранное'},{id:'albums',label:'Альбомы'},{id:'files',label:'Мои файлы'}] as const).map(c =>
             <button key={c.id} className={collection===c.id?'active':''} onClick={()=>{setCollection(c.id);setAlbum(null)}}>{c.label}</button>)}
         </div>
+        {collection==='files' && <p className="hint">{loading ? 'Загрузка…' : importing ? importStatus : `${tracks.filter(t => t.stored).length} сохранено · ${(tracks.reduce((sum, t) => sum + (t.stored ? t.size ?? 0 : 0), 0) / 1048576).toFixed(1)} МБ`}</p>}
         {collection==='albums' && !album ? <div className="album-grid">
           {albums.map(name => { const group=tracks.filter(t=>t.album===name); return <button key={name} className="album-card" onClick={()=>setAlbum(name)}><Cover track={group[0]} large/><strong>{name}</strong><small>{group.length} треков</small></button> })}
         </div> : <>
           {album && collection==='albums' && <button className="text-button back-link" onClick={()=>setAlbum(null)}><ArrowLeft size={17}/>{album}</button>}
           {libraryTracks.map(row)}
-          {!libraryTracks.length && <div className="empty"><Heart size={30} strokeWidth={1.3}/><p>{collection==='favorites'?'Нажми на сердечко рядом с любимым треком.':'Добавь собственные аудиофайлы.'}</p></div>}
+          {collection==='favorites' && onlineFavorites.length>0 && <div className="saved-online-group">
+            <div className="search-group-title">Онлайн <span>{onlineFavorites.length}</span></div>
+            {onlineFavorites.map(onlineRow)}
+          </div>}
+          {!libraryTracks.length && !(collection==='favorites' && onlineFavorites.length) && <div className="empty"><Heart size={30} strokeWidth={1.3}/><p>{collection==='favorites'?'Нажми на сердечко рядом с любимым треком.':'Добавь собственные аудиофайлы.'}</p></div>}
         </>}
       </section>}
 
     </main>
     <div className="bottom">
-      {notice && <div role="status" className="notice">{notice}<button className="icon-button tiny" onClick={()=>setNotice('')} aria-label="Закрыть"><X size={16}/></button></div>}
+      {importing && <div className="import-status" role="status">{importStatus}</div>}
+      {notice && !importing && <div role="status" className="notice">{notice}<button className="icon-button tiny" onClick={()=>setNotice('')} aria-label="Закрыть"><X size={16}/></button></div>}
       {screen!==1 && <div className="mini-player">
         <div className="mini-progress" style={{width: (length ? Math.min(100,elapsed/length*100) : 0)+'%'}}/>
         <button className="mini-title" onClick={()=>navigate(1)}><Cover track={current}/><span><strong>{current.title}</strong><small>{current.artist}</small></span></button>
@@ -306,10 +471,11 @@ function App() {
     {menu && <div className="modal-backdrop" onClick={()=>setMenu(null)}>
       <section className="track-menu" role="dialog" aria-label="Действия с треком" aria-modal="true" onClick={event=>event.stopPropagation()}>
         <div className="menu-heading"><Cover track={menu}/><div><strong>{menu.title}</strong><small>{menu.artist}</small></div><button className="icon-button" onClick={()=>setMenu(null)} aria-label="Закрыть"><X size={21}/></button></div>
-        <button onClick={()=>{select(menu);navigate(1)}}><Play size={20}/> Открыть проигрыватель</button>
+        <button onClick={()=>{if (menu.id !== current.id) select(menu);navigate(1)}}><Play size={20}/> Открыть проигрыватель</button>
         <button onClick={()=>{like(menu);setMenu(null)}}><Heart size={20}/>{favorites.includes(menu.id)?'Убрать из избранного':'В избранное'}</button>
-        <button onClick={()=>{toast(menu.url?'Файл локальный, загрузка не требуется.':'Скачивание появится после подключения разрешённых источников.');setMenu(null)}}><Download size={20}/> Автономное прослушивание</button>
-        <button onClick={()=>{toast('Источник: '+menu.source+(menu.url?'':' (тестовая запись)'));setMenu(null)}}><FolderOpen size={20}/> Источник трека</button>
+        <button onClick={()=>{toast(menu.url?(menu.stored?'Файл сохранён в памяти этого браузера.':'Файл доступен только в этой сессии.'):'Скачивание появится после подключения разрешённых источников.');setMenu(null)}}><Download size={20}/> Автономное прослушивание</button>
+        <button onClick={()=>{toast(menu.url ? (menu.fileName || 'Личный файл') : 'Источник: '+menu.source+' (тестовая запись)');setMenu(null)}}><FolderOpen size={20}/> Информация о файле</button>
+        {menu.url && <button className="delete-track" onClick={()=>{void removeLocalTrack(menu)}}><Trash2 size={20}/> Удалить из медиатеки</button>}
       </section>
     </div>}
   </div>
