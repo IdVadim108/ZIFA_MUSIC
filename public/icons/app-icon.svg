@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>ZIFA — фирменная иконка</title>
+  <rect width="512" height="512" fill="#395d48"/>
+  <g id="mark">
+    <g fill="none" stroke="#f6f2e7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <!-- A simplified yurt crown. The ribs cross above the wordmark. -->
+      <path d="M97 209 Q256 8 415 209"/>
+      <path d="M148 220 Q220 139 309 119 M181 220 Q251 149 335 132 M364 220 Q292 139 203 119 M331 220 Q261 149 177 132"/>
+    </g>
+    <!-- Custom outlined wordmark, not dependent on a font. -->
+    <g fill="#f6f2e7">
+      <path d="M74 265H165V285L104 345H165V365H74V345L135 285H74Z"/>
+      <path d="M180 265H203V365H180Z"/>
+      <path d="M220 265H305V285H243V306H292V326H243V365H220Z"/>
+      <path d="M316 365L367 265H390L441 365H416L378.5 289.5L341 365Z"/>
+    </g>
+  </g>
+</svg>

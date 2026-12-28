@@ -6,7 +6,7 @@ const BUILD_ASSETS=/*__ZIFA_PRECACHE__*/[]
 const shell=new URL('./',scope).href
 const withinScope=u=>u.origin===scope.origin&&u.pathname.startsWith(scope.pathname)
 const staticAsset=u=>withinScope(u)&&(/\/assets\//.test(u.pathname)&&/\.(js|css|png|svg|webp|jpg|woff2?|ico)$/.test(u.pathname)||u.pathname.startsWith(scope.pathname+'icons/')||u.pathname===scope.pathname+'manifest.webmanifest')
-const fixedAssets=['manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/apple-touch-icon.png','icons/favicon.ico']
+const fixedAssets=['manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/apple-touch-icon.png','icons/favicon.ico','icons/favicon.svg']
 async function saveShell(response,cache){
   if(!response.ok)return false
   const html=await response.clone().text()

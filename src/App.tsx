@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, CSSProperties, TouchEvent } from 'react'
 import {
   ArrowLeft, AudioLines, ChevronRight, CirclePlus, CloudRain, Download, ExternalLink,
-  FolderOpen, Heart, House, Leaf, Library, Moon, MoreHorizontal, Music2,
+  FolderOpen, Heart, Leaf, Moon, MoreHorizontal, Music2,
   Pause, Play, Repeat, Repeat1, ListMusic, ListPlus, ChevronUp, ChevronDown, Pencil, RefreshCw, Search, Shuffle, SkipBack, SkipForward, Sun, Trash2, X, Zap,
 } from 'lucide-react'
 import './App.css'
+import {ShanyrakIcon,IrekIcon,KoshkarIcon} from './ZifaIcons'
 import {
   readStoredTracks, saveStoredTrack, deleteStoredTrack, saveDuration,
   readLocalFile, fileId, supportedFile,
@@ -1032,7 +1033,7 @@ function App() {
         <button className="icon-button" onClick={()=>step(1)} aria-label="Следующий"><SkipForward size={23} fill="currentColor"/></button>
       </div>}
       <nav className="navigation" aria-label="Основные экраны">
-        {([{Icon:House,label:'Главная'},{Icon:AudioLines,label:'Плеер'},{Icon:Library,label:'Моя музыка'}] as const).map(({Icon,label},i) =>
+        {([{Icon:ShanyrakIcon,label:'Главная'},{Icon:IrekIcon,label:'Плеер'},{Icon:KoshkarIcon,label:'Моя музыка'}] as const).map(({Icon,label},i) =>
           <button key={label} className={screen===i?'active':''} onClick={()=>navigate(i as Screen)} aria-current={screen===i?'page':undefined}><Icon size={23} strokeWidth={screen===i?2:1.7}/><span>{label}</span></button>)}
       </nav>
     </div>
