@@ -31,7 +31,7 @@ import type {RepeatMode,QueueState} from './queueEngine'
 import {readPlaylists,savePlaylists,makePlaylist,entryFor} from './playlists'
 import type {Playlist,PlaylistEntry} from './playlists'
 import {useMediaSession} from './mediaSession'
-import {tryKindMessage} from './easterEggs'
+import {tryKindMessage,kindMessageExamples} from './easterEggs'
 
 type Track = {
   id: string; title: string; artist: string; album: string;
@@ -160,6 +160,7 @@ function App() {
   const [playlistDialog,setPlaylistDialog]=useState<{kind:'create'|'rename'|'add';id?:string;track?:Track}|null>(null)
   const [playlistDraft,setPlaylistDraft]=useState('')
   const [easterMessage,setEasterMessage]=useState('')
+  const [devEasterMessage,setDevEasterMessage]=useState('')
   const easterTimer=useRef<number|undefined>(undefined)
   const [streamStatus,setStreamStatus]=useState('')
   const recovery=useRef({wanted:false,attempts:0,timer:undefined as number|undefined,resume:0})
@@ -176,6 +177,25 @@ function App() {
   const start = useRef<{ x: number; y: number } | null>(null)
   const urls = useRef<string[]>([])
   const noticeTimer = useRef<number | undefined>(undefined)
+
+  // Local Vite preview only; never touches the real kind-message state or counter.
+  useEffect(()=>{
+    if(!import.meta.env.DEV || new URLSearchParams(window.location.search).get('preview-easter')!=='1')return
+    const messages=kindMessageExamples()
+    let index=0
+    let timer:number|undefined
+    const show=()=>{
+      if(index>=messages.length){setDevEasterMessage('');return}
+      setDevEasterMessage(messages[index++])
+      timer=window.setTimeout(()=>{
+        setDevEasterMessage('')
+        timer=window.setTimeout(show,450)
+      },3200)
+    }
+    timer=window.setTimeout(show,700)
+    return()=>window.clearTimeout(timer)
+  },[])
+  const visibleEasterMessage=(import.meta.env.DEV?devEasterMessage:'')||easterMessage
 
   useEffect(()=>{registerOfflineApp()
     const request=()=>{window.removeEventListener('pointerdown',request);window.removeEventListener('keydown',request);void requestDurableStorage()}
@@ -1016,7 +1036,7 @@ function App() {
       {downloading&&<div className="import-status" role="status">Сохраняем разрешённый трек…</div>}
       {importing && <div className="import-status" role="status">{importStatus}</div>}
       {streamStatus&&!notice&&!importing&&<div className="notice" role="status">{streamStatus}</div>}
-      {easterMessage&&!notice&&!streamStatus&&!importing&&<div className="easter-notice" role="status"><Heart size={16}/>{easterMessage}</div>}
+      {visibleEasterMessage&&!notice&&!streamStatus&&!importing&&<div className="easter-notice" role="status"><Heart size={16}/>{visibleEasterMessage}</div>}
       {notice && !importing && <div role="status" className="notice">{notice}<button className="icon-button tiny" onClick={()=>setNotice('')} aria-label="Закрыть"><X size={16}/></button></div>}
       {screen===0 && expanded && providerTrack && getEmbed(providerTrack) && <div className="expanded-provider">
         <div className="provider-actions">
