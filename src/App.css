@@ -124,3 +124,77 @@
 .external-search { padding:12px 0; border-top:1px solid var(--line); }
 .external-search>a { display:inline-flex; align-items:center; gap:6px; color:var(--accent); text-decoration:none; margin:5px 6px 3px 0; padding:8px 10px; border:1px solid #e0e4dc; border-radius:20px; font-size:11px; }
 @media(max-width:365px) { .online-row .online-track-link { gap:5px; } .online-row .online-external { width:22px; } }
+
+/* Stage 008: persistent, visible official provider controls. */
+.online-track-link { background:transparent; border:0; text-align:left; padding:0; font:inherit; cursor:pointer; }
+.online-track-link .online-external { width:22px; }
+.online-row.selected-online { background:#dfe8dd; border-radius:9px; }
+.source-dot.other { background:#8fa28c; }
+.search-chips { flex-wrap:wrap; }
+.catalog-config { display:grid; gap:8px; margin:10px 0; }
+.catalog-config input { min-width:0; width:100%; font:inherit; font-size:16px; border:1px solid var(--line); border-radius:9px; background:var(--surface,#f7f6f1); padding:10px; color:var(--text); }
+.catalog-config a { color:var(--accent); }
+.add-music-dialog { max-height:90dvh; overflow:auto; }
+.add-music-dialog .menu-heading { justify-content:space-between; }
+.link-error { font-size:12px; color:#9b514c; margin:0; }
+@media(max-width:390px) { .online-track-link .online-external { display:none; } .online-dock { margin:0 5px 4px; } }
+
+/* 008.1: restore the original single player; search rows keep their compact layout. */
+.online-track-info { cursor:default; }
+.source-link { text-decoration:none; color:var(--muted); }
+.source-link:hover { text-decoration:underline; }
+.online-play { color:var(--accent); }
+.online-play:focus-visible { outline:2px solid var(--accent); }
+.online-row.selected-online { background:#eaf0e6; border-radius:9px; }
+/* The official widget replaces (not stacks above) the mini-player in full search only. */
+.expanded-provider { padding:0 0 5px; }
+.expanded-provider iframe { display:block; border:0; border-radius:10px; width:100%; background:#fff; }
+.provider-actions { display:flex; align-items:center; justify-content:flex-end; gap:4px; }
+.provider-actions a { margin-right:auto; display:flex; align-items:center; gap:5px; font-size:11px; }
+.provider-actions .icon-button { height:30px; }
+/* 012: functionality only, preserving existing styling. */
+.yt-icon { object-fit:contain; height:16px; width:auto; flex-shrink:0; }
+.source-link .yt-icon { height:16px; }
+.youtube-thumbnail { width:62px; }
+.youtube-thumbnail .cover-image { object-fit:contain; background:#eef0eb; }
+.version-button { padding:4px 0 9px 4px; font-size:11px; }
+.download-track { color:var(--accent); }
+.download-track:disabled { opacity:.45; }
+.expanded-provider iframe { min-width:200px; }
+/* 013: only functional additions, existing colors and spacing retained. */
+.home-brand { border:0; padding:0; background:transparent; color:inherit; cursor:pointer; text-align:left; }
+.home-brand:focus-visible { outline:2px solid var(--accent); outline-offset:4px; border-radius:4px; }
+.search-wrap { flex-shrink:0; }
+.search-history { margin:0 0 12px; padding:6px 9px; border-bottom:1px solid var(--line); }
+.search-history .search-group-title { display:flex; align-items:center; justify-content:space-between; }
+.history-item { display:flex; align-items:center; gap:9px; width:100%; padding:9px 3px; border:0; background:transparent; color:inherit; text-align:left; cursor:pointer; font-size:13px; }
+.history-item span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.history-item svg { color:#708573; flex-shrink:0; }
+.mood-discovery .search-group-title { min-height:31px; }
+.mood-discovery .online-track-info { min-width:0; }
+.provider-content { margin:32px auto 0; width:100%; }
+.provider-content iframe { display:block; width:100%; min-width:200px; border:0; border-radius:12px; background:#fff; margin:18px 0 12px; }
+.provider-content .source-link { display:flex; gap:6px; align-items:center; justify-content:center; }
+
+/* 1.0: retain the existing three-screen design. */
+.easter-notice { position:absolute; left:14px; right:14px; bottom:calc(100% + 5px); display:flex; align-items:center; gap:9px; padding:11px 14px; color:#47614d; background:#f5f8f0d9; border:1px solid #dbe5d9; border-radius:13px; backdrop-filter:blur(15px); box-shadow:0 6px 20px #25351c12; font-size:13px; line-height:1.4; }
+.easter-notice svg { flex:none; color:#a97b75; }
+.library-chips { flex-wrap:wrap; }
+.playlist-section { display:grid; gap:8px; }
+.playlist-section .import-button { margin-top:5px; }
+.playlist-card { display:flex; align-items:center; gap:12px; width:100%; text-align:left; border-bottom:1px solid var(--line); padding:10px 0; }
+.playlist-icon { display:grid; place-items:center; width:46px; height:46px; flex:none; color:#496953; background:#e3ebe0; border-radius:11px; }
+.playlist-card>span:nth-child(2) { flex:1; min-width:0; }
+.playlist-card strong,.playlist-card small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.playlist-card small { color:var(--muted); margin-top:4px; font-size:11px; }
+.playlist-header { display:flex; gap:4px; align-items:center; }
+.playlist-header .back-link { flex:1; min-width:0; text-align:left; }
+.playlist-header strong { overflow:hidden; text-overflow:ellipsis; }
+.playlist-entry { border-bottom:1px solid var(--line); }
+.playlist-entry>.track-row,.playlist-entry>.online-row { border-bottom:0; }
+.playlist-order { display:flex; justify-content:flex-end; gap:3px; padding-bottom:2px; }
+.playlist-order button:disabled { opacity:.25; }
+.playlist-empty { padding:20px 0; text-align:center; }
+.playlist-dialog { max-height:80dvh; overflow:auto; }
+.online-row .online-more { flex:none; }
+@media(max-width:400px) { .online-row .icon-button.tiny { width:26px; min-width:26px; } .online-row .track-time { font-size:9px; } .online-row .cover { width:39px;height:39px; } }

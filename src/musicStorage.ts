@@ -13,6 +13,7 @@ export interface StoredTrack {
   fileName: string
   size: number
   addedAt: number
+  origin?: { id:string;source:string;href:string;license?:string }
 }
 
 const DB_NAME = 'zifa-music-library'

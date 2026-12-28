@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "ZIFA MUSIC",
+  "short_name": "ZIFA MUSIC",
+  "description": "Личная музыка, избранное и подборки",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#f7f6f2",
+  "background_color": "#f7f6f2",
+  "icons": [
+    {"src":"icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"icons/icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}

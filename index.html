@@ -1,13 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>zifa-music</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="application-version" content="1.0" />
+    <meta name="theme-color" content="#f7f6f2" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="ZIFA MUSIC" />
+    <link rel="icon" href="%BASE_URL%icons/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
+    <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
+    <title>ZIFA MUSIC</title>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin:0;background:#f7f6f2">
+    <div id="root"><div style="min-height:100dvh;display:grid;place-content:center;text-align:center;color:#456650;font-family:system-ui,sans-serif;font-weight:650;letter-spacing:.07em">
+      <img src="%BASE_URL%icons/icon-192.png" width="78" height="78" alt="" style="border-radius:20px;margin:0 auto 18px" />ZIFA MUSIC
+    </div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

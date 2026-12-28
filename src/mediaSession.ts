@@ -1,0 +1,34 @@
+import {useEffect,useRef} from 'react'
+type SessionTrack={title:string;artist:string;album:string;artwork?:string}
+type Actions={play:()=>void;pause:()=>void;next:()=>void;previous:()=>void;seek:(seconds:number)=>void;stop:()=>void}
+type Options={active:boolean;track:SessionTrack;playing:boolean;position:number;duration:number;actions:Actions}
+export function useMediaSession(options:Options){
+  const latest=useRef(options);latest.current=options
+  const {active,track,playing,position,duration}=options
+  useEffect(()=>{
+    if(!('mediaSession' in navigator)||!active)return
+    const media=navigator.mediaSession
+    const bind=(action:MediaSessionAction,handler:MediaSessionActionHandler|null)=>{try{media.setActionHandler(action,handler)}catch{/* unsupported in this browser */}}
+    const actions:MediaSessionAction[]=['play','pause','stop','nexttrack','previoustrack','seekto','seekforward','seekbackward']
+    bind('play',()=>latest.current.actions.play())
+    bind('pause',()=>latest.current.actions.pause())
+    bind('stop',()=>latest.current.actions.stop())
+    bind('nexttrack',()=>latest.current.actions.next())
+    bind('previoustrack',()=>latest.current.actions.previous())
+    bind('seekto',e=>{if(Number.isFinite(e.seekTime))latest.current.actions.seek(e.seekTime!)})
+    bind('seekforward',e=>latest.current.actions.seek(Math.min(latest.current.duration,latest.current.position+(e.seekOffset||10))))
+    bind('seekbackward',e=>latest.current.actions.seek(Math.max(0,latest.current.position-(e.seekOffset||10))))
+    return()=>{actions.forEach(a=>bind(a,null));try{media.metadata=null;media.playbackState='none';media.setPositionState()}catch{/* unsupported */}}
+  },[active])
+  useEffect(()=>{
+    if(!active||!('mediaSession' in navigator)||typeof MediaMetadata==='undefined')return
+    const fallback=new URL(import.meta.env.BASE_URL+'icons/icon-512.png',location.href).href
+    const artwork:MediaImage[]=track.artwork?[{src:track.artwork},{src:fallback,sizes:'512x512',type:'image/png'}]:[{src:fallback,sizes:'512x512',type:'image/png'}]
+    try{navigator.mediaSession.metadata=new MediaMetadata({title:track.title,artist:track.artist,album:track.album==='Онлайн'?'ZIFA MUSIC':track.album,artwork})}catch{/* current browser may reject blob artwork */}
+  },[active,track.title,track.artist,track.album,track.artwork])
+  useEffect(()=>{
+    if(!active||!('mediaSession' in navigator))return
+    try{navigator.mediaSession.playbackState=playing?'playing':'paused';if(Number.isFinite(duration)&&duration>0&&Number.isFinite(position))navigator.mediaSession.setPositionState({duration,position:Math.max(0,Math.min(duration,position)),playbackRate:1})}
+    catch{/* optional position API */}
+  },[active,playing,duration,position])
+}
