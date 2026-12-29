@@ -2,6 +2,7 @@
 // These keys are permanent across app releases. Do not rename or clear on updates.
 const SEARCH_KEY='zifa.v1.searchHistory'
 const LISTEN_KEY='zifa.v1.listeningHistory'
+const SEARCH_HISTORY_LIMIT=500
 export type TasteTrack={id:string;artist:string;title:string;genre?:string;moodTag?:string;tags?:string[]}
 export type Listen=TasteTrack&{count:number;lastPlayed:number;category?:string}
 const read=(key:string):unknown=>{try{return JSON.parse(localStorage.getItem(key)||'[]')}catch{return []}}
@@ -10,13 +11,25 @@ export const clean=(s:string)=>s.trim().toLocaleLowerCase().replace(/\s+/g,' ')
 const limitText=(s:unknown,n=160)=>typeof s==='string'?s.trim().slice(0,n):''
 export function readSearchHistory():string[]{
   const raw=read(SEARCH_KEY)
-  return Array.isArray(raw)?raw.filter((s):s is string=>typeof s==='string'&&s.trim().length>=2).map(s=>s.slice(0,200)).slice(0,30):[]
+  return Array.isArray(raw)?raw.filter((s):s is string=>typeof s==='string'&&s.trim().length>=2).map(s=>s.slice(0,200)).slice(0,SEARCH_HISTORY_LIMIT):[]
 }
-export function saveSearchHistory(term:string):string[]{
-  const previous=readSearchHistory(),value=term.trim().slice(0,200)
+export function saveSearchHistory(term:string,inMemory:string[]=[]):string[]{
+  const seen=new Set<string>()
+  const previous=[...readSearchHistory(),...inMemory].filter(t=>!seen.has(clean(t))&&(seen.add(clean(t)),true))
+  const value=term.trim().slice(0,200)
   if(value.length<2)return previous
-  const next=[value,...previous.filter(t=>clean(t)!==clean(value))].slice(0,30)
+  const next=[value,...previous.filter(t=>clean(t)!==clean(value))].slice(0,SEARCH_HISTORY_LIMIT)
   write(SEARCH_KEY,next);return next
+}
+export function matchingSearchHistory(history:string[],prefix:string):string[]{
+  const term=clean(prefix)
+  if([...term].length<2)return []
+  const seen=new Set<string>()
+  return history.filter(value=>{
+    const normalized=clean(value)
+    if(!normalized.startsWith(term)||seen.has(normalized))return false
+    seen.add(normalized);return true
+  }).slice(0,10)
 }
 export function clearSearchHistory(){write(SEARCH_KEY,[])}
 export function readListeningHistory():Listen[]{

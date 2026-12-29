@@ -1,10 +1,19 @@
 import {useEffect,useState} from 'react'
 import {browseAudiusMood,searchAudius,searchApple,searchJamendo} from './onlineSearch'
-import type {OnlineTrack} from './onlineSearch'
+import type {OnlineTrack,SearchSource} from './onlineSearch'
 import type {Listen,TasteTrack} from './userPreferences'
 import {clean} from './userPreferences'
 import {sameRecording} from './trackMatches'
 export type Mood='all'|'calm'|'energy'|'sad'|'love'|'focus'|'sleep'
+export const discoveryGenres=[
+  {id:'jazz',label:'Джаз',audius:'Jazz',queries:['jazz','smooth jazz'],aliases:['jazz','джаз']},
+  {id:'pop',label:'Поп',audius:'Pop',queries:['pop','indie pop'],aliases:['pop','поп']},
+  {id:'rock',label:'Рок',audius:'Rock',queries:['rock','alternative rock'],aliases:['rock','рок','alternative','metal']},
+  {id:'hiphop',label:'Хип-хоп',audius:'Hip-Hop/Rap',queries:['hip hop','rap'],aliases:['hip-hop','hip hop','rap','хип-хоп','рэп']},
+  {id:'electronic',label:'Электронная',audius:'Electronic',queries:['electronic music','house'],aliases:['electronic','edm','house','techno','dance','электронная']},
+  {id:'classical',label:'Классика',audius:'Classical',queries:['classical music','classical piano'],aliases:['classical','классика','классическая','baroque']},
+] as const
+export type DiscoveryGenre=(typeof discoveryGenres)[number]['id']
 type Theme={moods:string[];genres:string[];queries:string[];tags:string[]}
 const themes:Record<Exclude<Mood,'all'>,Theme>={
   calm:{moods:['Peaceful','Easygoing','Tender'],genres:['Ambient','Acoustic','Jazz','Downtempo','Lo-Fi'],queries:['acoustic','ambient','smooth jazz'],tags:['calm','relax','peaceful','ambient','easygoing','chill']},
@@ -57,12 +66,13 @@ function diversify(lists:OnlineTrack[][],artists:string[],genres:string[],seed:n
   if(result.length<6)for(const t of sorted.flat())if(result.length<12)add(t,4)
   return result
 }
-export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],genres:string[],jamendoId:string,refresh:number,excludedIds:string[]){
+export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],genres:string[],jamendoId:string,refresh:number,excludedIds:string[],catalogs:SearchSource[],genre?:DiscoveryGenre,page=0){
   const [state,setState]=useState<State>({status:'idle',tracks:[]})
   const [stateKey,setStateKey]=useState('')
   const artistKey=artists.join('|'),genreKey=genres.join('|'),excludedKey=excludedIds.slice().sort().join('|')
+  const sourceKey=catalogs.join('|')
   const seed=Math.floor(Date.now()/86400000)+refresh
-  const key=[mood,artistKey,genreKey,jamendoId,seed,excludedKey].join('::')
+  const key=[mood,genre||'',artistKey,genreKey,jamendoId,seed,page,excludedKey,sourceKey].join('::')
   useEffect(()=>{
     if(!enabled){setState({status:'idle',tracks:[]});setStateKey('');return}
     setStateKey(key)
@@ -74,26 +84,43 @@ export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],ge
     setState({status:'loading',tracks:[]})
     const a=artistKey.split('|').filter(Boolean),g=genreKey.split('|').filter(Boolean)
     const theme=mood==='all'?null:themes[mood]
-    const variant=theme?theme.queries[seed%theme.queries.length]:(g[refresh%Math.max(g.length,1)]||a[refresh%Math.max(a.length,1)]||'indie')
+    const genreDef=discoveryGenres.find(item=>item.id===genre)
+    const variants=genreDef?[...genreDef.queries]:theme?theme.queries:[...new Set([...g,...a,'indie','acoustic','electronic','jazz'])]
+    const variant=variants[(genreDef||theme?seed:refresh)%variants.length]
+    const appleVariant=variants[((genreDef||theme?seed:refresh)+page)%variants.length]
     const preferred=theme?theme.genres.find(v=>g.some(x=>clean(x)===clean(v)))||'':''
     const moodTag=theme?theme.moods[seed%theme.moods.length]:''
-    const offset=(refresh%3)*10
+    const offset=page*25+(refresh%3)*10
     const aud=async()=>{
-      if(!theme)return searchAudius(variant,signal)
+      if(genreDef){
+        try{
+          const found=await browseAudiusMood('',genreDef.audius,offset,signal)
+          if(found.length)return found
+        }catch(e){if(signal.aborted)throw e}
+        return searchAudius(variant,signal,offset)
+      }
+      if(!theme)return searchAudius(variant,signal,offset)
       try {
         const first=await browseAudiusMood(moodTag,preferred,offset,signal)
         if(first.length>=5)return first
-        if(preferred||offset){const more=await browseAudiusMood(moodTag,'',0,signal);if(more.length)return [...first,...more]}
+        if(preferred){const more=await browseAudiusMood(moodTag,'',offset,signal);if(more.length)return [...first,...more]}
         if(first.length)return first
       }catch(e){if(signal.aborted)throw e}
-      return searchAudius(variant,signal)
+      return searchAudius(variant,signal,offset)
     }
-    const jobs=[aud(),jamendoId?searchJamendo(variant,signal,jamendoId,offset):Promise.resolve([]),searchApple(variant,signal)]
+    const sources=sourceKey.split('|')
+    const jobs=[sources.includes('Audius')?aud():Promise.resolve([]),sources.includes('Jamendo')&&jamendoId?searchJamendo(variant,signal,jamendoId,offset):Promise.resolve([]),sources.includes('Apple Music')?searchApple(appleVariant,signal):Promise.resolve([])]
     void Promise.allSettled(jobs).then(results=>{
       if(cancelled)return
       const excluded=new Set(excludedKey.split('|'))
-      const lists=results.map(r=>r.status==='fulfilled'?r.value.filter(t=>!excluded.has(t.id)&&!t.restricted):[])
-      const tracks=diversify(lists,a,g,seed)
+      const inGenre=(t:OnlineTrack)=>{
+        if(!genreDef)return true
+        const values=[t.genre,...(t.tags||[])].filter((x):x is string=>!!x).map(clean)
+        // If the catalog supplied genre metadata, avoid clearly unrelated results.
+        return !values.length||genreDef.aliases.some(alias=>values.some(value=>value.includes(alias)))
+      }
+      const lists=results.map(r=>r.status==='fulfilled'?r.value.filter(t=>!excluded.has(t.id)&&!t.restricted&&inGenre(t)):[])
+      const tracks=diversify(lists,a,genreDef?[genreDef.audius]:g,seed)
       const failed=results.some(r=>r.status==='rejected')
       const next:State={status:!tracks.length&&failed?'error':'ready',tracks,partial:failed&&!!tracks.length}
       if(cache.size>40)cache.clear()
@@ -101,6 +128,17 @@ export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],ge
       setState(next)
     }).finally(()=>window.clearTimeout(timer))
     return()=>{cancelled=true;window.clearTimeout(timer);controller.abort()}
-  },[enabled,key,artistKey,genreKey,excludedKey,mood,jamendoId,seed,refresh])
+  },[enabled,key,artistKey,genreKey,excludedKey,mood,jamendoId,seed,refresh,sourceKey,genre,page])
   return !enabled?{status:'idle',tracks:[]} as State:stateKey===key?state:{status:'loading',tracks:[]} as State
+}
+
+// A preview shows up to three different performers, not three copies of one artist.
+export function variedPreview(tracks:OnlineTrack[],limit=3){
+  const artists=new Set<string>()
+  return tracks.filter(t=>{const key=clean(t.artist);if(artists.has(key))return false;artists.add(key);return true}).slice(0,limit)
+}
+export function appendRecommendations(previous:OnlineTrack[],next:OnlineTrack[]){
+  const result=previous.slice(),ids=new Set(previous.map(t=>t.id))
+  for(const t of next)if(!ids.has(t.id)&&!result.some(x=>sameRecording(x,t))){ids.add(t.id);result.push(t)}
+  return result
 }

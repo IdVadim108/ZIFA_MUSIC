@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, CSSProperties, TouchEvent } from 'react'
 import {
-  ArrowLeft, AudioLines, ChevronRight, CirclePlus, CloudRain, Download, ExternalLink,
-  FolderOpen, Heart, Leaf, Moon, MoreHorizontal, Music2,
+  ArrowLeft, AudioLines, Check, ChevronRight, CirclePlus, CloudRain, Download, ExternalLink, KeyRound, Settings,
+  FolderOpen, Heart, History, Leaf, Moon, MoreHorizontal, Music2, Headphones, Guitar, Mic, Piano,
   Pause, Play, Repeat, Repeat1, ListMusic, ListPlus, ChevronUp, ChevronDown, Pencil, RefreshCw, Search, Shuffle, SkipBack, SkipForward, Sun, Trash2, X, Zap,
 } from 'lucide-react'
 import './App.css'
+import {OrnamentLoader} from './OrnamentLoader'
 import {ShanyrakIcon,IrekIcon,KoshkarIcon} from './ZifaIcons'
 import {
   readStoredTracks, saveStoredTrack, deleteStoredTrack, saveDuration,
@@ -14,16 +15,19 @@ import {
 import type { StoredTrack } from './musicStorage'
 import { readOnlineFavorites, writeOnlineFavorites, trackFromLink, getEmbed } from './onlineSearch'
 import { useCatalogSearch } from './useCatalogSearch'
-import type { OnlineSource, OnlineTrack } from './onlineSearch'
+import type { OnlineSource, OnlineTrack, SearchSource } from './onlineSearch'
+import {SEARCH_CATALOGS,catalogCredential,readSearchSources,writeSearchSources,WEB_SEARCH_SITES,readWebSearchSites,writeWebSearchSites,catalogWebsite,webSearchWebsite} from './searchSources'
+import type {WebSearchSite} from './searchSources'
 import { configureApple, getAppleInstance, onlineBackend, streamEndpoint, resolveStream, validDeveloperToken } from './onlinePlayback'
 
 import {downloadableCandidate, offlineId, saveAllowedAudio} from './allowedDownloads'
 import {findDuplicates, sameRecording} from './trackMatches'
 import {registerOfflineApp} from './offlineApp'
 import youtubeIcon from './youtube-icon.png'
-import {matchesMood,tasteProfile,useRecommendations} from './recommendations'
-import type {Mood} from './recommendations'
-import {readSearchHistory,saveSearchHistory,clearSearchHistory,readListeningHistory,recordListen,requestDurableStorage} from './userPreferences'
+import {matchesMood,tasteProfile,useRecommendations,discoveryGenres} from './recommendations'
+import {DiscoveryShelf,DiscoveryFeed} from './DiscoveryShelf'
+import type {Mood,DiscoveryGenre} from './recommendations'
+import {readSearchHistory,saveSearchHistory,clearSearchHistory,matchingSearchHistory,readListeningHistory,recordListen,requestDurableStorage} from './userPreferences'
 import type {TasteTrack} from './userPreferences'
 
 import {makeQueue,advanceQueue,cycleRepeat} from './queueEngine'
@@ -33,10 +37,12 @@ import type {Playlist,PlaylistEntry} from './playlists'
 import {useMediaSession} from './mediaSession'
 import {tryKindMessage,kindMessageExamples} from './easterEggs'
 
+const APP_VERSION='1.0.5'
+
 type Track = {
   id: string; title: string; artist: string; album: string;
   source: string; mood: Mood; color: string; duration: number; url?: string
-  artwork?: string; online?: OnlineTrack; stored?: boolean; size?: number; fileName?: string; origin?: StoredTrack['origin']
+  artwork?: string; online?: OnlineTrack; addedAt?:number; stored?: boolean; size?: number; fileName?: string; origin?: StoredTrack['origin']
 }
 type Screen = 0 | 1 | 2
 type Collection = 'favorites' | 'albums' | 'files' | 'playlists'
@@ -87,22 +93,38 @@ function localTrack(record: StoredTrack, stored: boolean, urls: string[]): Track
   return {
     id: record.id, title: record.title, artist: record.artist, album: record.album,
     source: record.origin?.source || 'Мои файлы', origin:record.origin, mood: 'all', color: record.color, duration: record.duration,
-    url, artwork, stored, size: record.size, fileName: record.fileName,
+    url, artwork, stored, addedAt:record.addedAt, size: record.size, fileName: record.fileName,
   }
 }
 
 function asTrack(track: OnlineTrack):Track {
   return { id:track.id,title:track.title,artist:track.artist,album:'Онлайн',source:track.source,mood:'all',color:'#b5c6b1',
-    duration:track.duration,artwork:track.artwork,online:track }
+    duration:track.duration,artwork:track.artwork,addedAt:track.savedAt,online:track }
 }
 function App() {
   const [screen, setScreen] = useState<Screen>(0)
   const [tracks, setTracks] = useState<Track[]>(demo)
   const [current, setCurrent] = useState<Track>(demo[0])
   const [mood, setMood] = useState<Mood>('all')
+  const [genre,setGenre]=useState<DiscoveryGenre|null>(null)
+  const [personalOpen,setPersonalOpen]=useState(false)
+  const detailKey=personalOpen?'personal':genre||(mood!=='all'?mood:null)
+  const detailLabel=personalOpen?'Для тебя':genre?discoveryGenres.find(g=>g.id===genre)?.label:moods.find(m=>m.id===mood)?.label
+  const genreIcons={jazz:Music2,pop:Headphones,rock:Guitar,hiphop:Mic,electronic:AudioLines,classical:Piano}
+  const openDiscovery=(nextMood:Mood='all',nextGenre:DiscoveryGenre|null=null,personal=false)=>{
+    setMood(nextMood);setGenre(nextGenre);setPersonalOpen(personal);if(!personal)setRecommendRefresh(0);setSearchFocused(false)
+  }
   const [query, setQuery] = useState('')
   const [searchHistory,setSearchHistory]=useState(readSearchHistory)
+  const searchHistoryRef=useRef(searchHistory)
+  const commitSearchHistory=useCallback((term:string)=>{
+    if(term.trim().length<2)return
+    const next=saveSearchHistory(term,searchHistoryRef.current)
+    searchHistoryRef.current=next;setSearchHistory(next)
+  },[])
+  const eraseSearchHistory=()=>{clearSearchHistory();searchHistoryRef.current=[];setSearchHistory([])}
   const [searchFocused,setSearchFocused]=useState(false)
+  const [historyIndex,setHistoryIndex]=useState(-1)
   const searchBlurTimer=useRef<number|undefined>(undefined)
   const [listeningHistory,setListeningHistory]=useState(readListeningHistory)
   const [recommendRefresh,setRecommendRefresh]=useState(0)
@@ -111,15 +133,16 @@ function App() {
   moodRef.current=mood
   const [expanded, setExpanded] = useState(false)
   const [source, setSource] = useState('Все')
+  const [searchSources,setSearchSources]=useState(readSearchSources)
+  const [webSearchSites,setWebSearchSites]=useState(readWebSearchSites)
+  const [catalogConfig,setCatalogConfig]=useState<'connections'|'Jamendo'|'YouTube'|'Apple Music'|null>(null)
   const [audiusRetry, retryAudius] = useState(0)
   const [appleRetry, retryApple] = useState(0)
   const [jamendoId, setJamendoId] = useState(()=>{try{return localStorage.getItem('zifa.jamendo.clientId')||''}catch{return ''}})
   const [jamendoDraft, setJamendoDraft] = useState(jamendoId)
-  const [jamendoConfig,setJamendoConfig] = useState(false)
   const [jamendoRetry,retryJamendo] = useState(0)
   const [youtubeKey,setYoutubeKey]=useState(()=>{try{return localStorage.getItem('zifa.youtube.apiKey')||''}catch{return ''}})
   const [youtubeDraft,setYoutubeDraft]=useState(youtubeKey)
-  const [youtubeConfig,setYoutubeConfig]=useState(false)
   const [youtubeQuery,setYoutubeQuery]=useState('')
   const [youtubeRetry,retryYoutube]=useState(0)
   const [openverseRetry,retryOpenverse]=useState(0)
@@ -132,7 +155,6 @@ function App() {
   const [busy,setBusy] = useState(false)
   const [appleToken,setAppleToken] = useState(()=>{try{return localStorage.getItem('zifa.apple.developerToken')||''}catch{return ''}})
   const [appleDraft,setAppleDraft] = useState(appleToken)
-  const [appleConfig,setAppleConfig] = useState(false)
   const [appleConnecting,setAppleConnecting] = useState(false)
   const lastMain=useRef<Track>(demo[0])
   const active=useRef<Track>(demo[0])
@@ -203,11 +225,6 @@ function App() {
     window.addEventListener('keydown',request,{once:true})
     return()=>{window.removeEventListener('pointerdown',request);window.removeEventListener('keydown',request)}
   },[])
-  useEffect(()=>{
-    if(query.trim().length<2||screen!==0)return
-    const timer=window.setTimeout(()=>setSearchHistory(saveSearchHistory(query)),1400)
-    return()=>window.clearTimeout(timer)
-  },[query,screen])
   // Count only sustained actual playback in the native audio or authorized MusicKit backend.
   // Embedded players have no reliable playback telemetry and are not counted as listens.
   useEffect(()=>{
@@ -237,12 +254,13 @@ function App() {
     let cancelled = false
     const player = audio.current
     const objectUrls = urls.current
+    const initialGeneration=generation.current
     void readStoredTracks().then(records => {
       if (cancelled) return
       const restored = records.map(record => localTrack(record, true, objectUrls))
       setTracks([...restored, ...demo])
       const saved=readOnlineFavorites().map(asTrack)
-      if (restored.length || saved.length) {
+      if (generation.current===initialGeneration && (restored.length || saved.length)) {
         let last = ''
         try { last = localStorage.getItem('zifa.v1.lastTrack') || '' } catch { /* private mode */ }
         const next = restored.find(t => t.id === last) ?? saved.find(t=>t.id===last) ?? restored[0] ?? saved[0]
@@ -268,12 +286,19 @@ function App() {
   }, [])
 
   const searchTerm = query.trim()
+  const historySuggestions=searchFocused?matchingSearchHistory(searchHistory,searchTerm):[]
+  useEffect(()=>{
+    if(searchFocused&&historyIndex>=0)document.getElementById('history-option-'+historyIndex)?.scrollIntoView({block:'nearest'})
+  },[historyIndex,searchFocused])
+
+  const activeCatalogs=SEARCH_CATALOGS.filter(s=>searchSources.includes(s)&&catalogCredential(s,jamendoId,youtubeKey))
+  const visibleCatalog=(s:SearchSource)=>activeCatalogs.includes(s)&&(source==='Все'||source===s)
   const showLocal = source === 'Все' || source === 'Мои файлы'
-  const showAudius = source === 'Все' || source === 'Audius'
-  const showApple = source === 'Все' || source === 'Apple Music'
-  const showJamendo = source === 'Все' || source === 'Jamendo'
-  const showYouTube=source==='Все'||source==='YouTube'
-  const showOpenverse=source==='Все'||source==='Openverse'
+  const showAudius=visibleCatalog('Audius')
+  const showApple=visibleCatalog('Apple Music')
+  const showJamendo=visibleCatalog('Jamendo')
+  const showYouTube=visibleCatalog('YouTube')
+  const showOpenverse=visibleCatalog('Openverse')
   const youtube=useCatalogSearch('YouTube',youtubeQuery,screen===0&&showYouTube&&!!youtubeKey&&youtubeQuery===searchTerm,youtubeRetry,youtubeKey)
   const openverse=useCatalogSearch('Openverse',searchTerm,screen===0&&showOpenverse,openverseRetry)
   const jamendo = useCatalogSearch('Jamendo',searchTerm,screen===0 && showJamendo && !!jamendoId,jamendoRetry,jamendoId)
@@ -282,11 +307,23 @@ function App() {
 
   const personalFavorites:TasteTrack[]=[...onlineFavorites.filter(t=>!['YouTube','Openverse'].includes(t.source)),...tracks.filter(t=>t.url&&favorites.includes(t.id))]
   const taste=tasteProfile(listeningHistory,personalFavorites)
-  const recommendations=useRecommendations(mood,screen===0&&!searchTerm&&!expanded&&(mood!=='all'||taste.artists.length>0||taste.genres.length>0),taste.artists,taste.genres,jamendoId,recommendRefresh,[...onlineFavorites.map(t=>t.id),...tracks.flatMap(t=>t.origin?[t.origin.id]:[])])
-  const rememberQuery=()=>{if(searchTerm.length>=2)setSearchHistory(saveSearchHistory(searchTerm))}
-  const resetSearch=()=>{
-    rememberQuery();window.clearTimeout(searchBlurTimer.current);setQuery('');setExpanded(false);setSearchFocused(false);setSource('Все');setYoutubeQuery('');setVersionsOpen([])
-    setJamendoConfig(false);setAppleConfig(false);setYoutubeConfig(false)
+  const excludedRecommendations=[...onlineFavorites.map(t=>t.id),...tracks.flatMap(t=>t.origin?[t.origin.id]:[])]
+  const recSources=activeCatalogs.some(name=>['Audius','Jamendo','Apple Music'].includes(name))
+  const recommendations=useRecommendations('all',screen===0&&!searchTerm&&!expanded&&!detailKey&&recSources,taste.artists,taste.genres,jamendoId,recommendRefresh,excludedRecommendations,activeCatalogs)
+  const searchArtist=(artist:string)=>{
+    const term=artist.trim()
+    if(term.length<2)return
+    promotePreview();setProviderTrack(null);openDiscovery();setQuery(term);setSource('Все')
+    setVersionsOpen([]);setHistoryIndex(-1);setYoutubeQuery(term);setExpanded(true);commitSearchHistory(term)
+  }
+  const rememberQuery=()=>{if(screen===0&&searchTerm.length>=2){commitSearchHistory(searchTerm);setSearchFocused(false);setHistoryIndex(-1)}}
+  const chooseHistory=(term:string)=>{
+    promotePreview();setProviderTrack(null);setQuery(term);setSource('Все');setVersionsOpen([])
+    setExpanded(false);setSearchFocused(false);setHistoryIndex(-1);setYoutubeQuery(term);commitSearchHistory(term)
+  }
+  const resetSearch=(showHistory=false)=>{
+    window.clearTimeout(searchBlurTimer.current);setQuery('');setExpanded(false);setSearchFocused(showHistory);setHistoryIndex(-1);setSource('Все');setYoutubeQuery('');setVersionsOpen([])
+    setCatalogConfig(null)
   }
   const needsWidget=(t:OnlineTrack)=>onlineBackend(t)==='external'||(onlineBackend(t)==='apple'&&!appleToken)
 
@@ -294,6 +331,25 @@ function App() {
     setNotice(message)
     window.clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(''), 3500)
+  }
+  const setCatalogEnabled=(name:SearchSource,enabled:boolean)=>{
+    const next=SEARCH_CATALOGS.filter(s=>s===name?enabled:searchSources.includes(s))
+    setSearchSources(next)
+    if(!writeSearchSources(next))toast('Настройка действует только до перезагрузки.')
+    setSource('Все');setVersionsOpen([])
+    if(name==='YouTube')setYoutubeQuery(enabled?searchTerm:'')
+  }
+  const toggleWebSite=(name:WebSearchSite)=>{
+    const next=webSearchSites.includes(name)?webSearchSites.filter(n=>n!==name):[...webSearchSites,name]
+    setWebSearchSites(next)
+    if(!writeWebSearchSites(next))toast('Настройка действует только до перезагрузки.')
+  }
+  const toggleCatalog=(name:SearchSource)=>{
+    if(!catalogCredential(name,jamendoId,youtubeKey)){
+      if(name==='Jamendo'||name==='YouTube')setCatalogConfig(name)
+      return
+    }
+    setCatalogEnabled(name,!activeCatalogs.includes(name))
   }
   const kindMoment=()=>{
     const message=tryKindMessage()
@@ -327,11 +383,19 @@ function App() {
     window.addEventListener('online',online);window.addEventListener('offline',offline)
     return()=>{window.removeEventListener('online',online);window.removeEventListener('offline',offline)}
   },[])
+  // Search preview shares the single persistent media element. Promoting it never
+  // pauses playback, changes the media URL or resets the current position.
+  const promotePreview=()=>{
+    if(!previewRef.current)return
+    previewRef.current=false;setPreview(false);lastMain.current=active.current
+    if(queueRef.current?.order[queueRef.current.index]?.id!==active.current.id&&canQueue(active.current))
+      queueRef.current=makeQueue(viewQueue().filter(canQueue),active.current,shuffle)
+  }
   const navigate = (next: Screen) => {
+    promotePreview()
     if(next===0){
       if(document.activeElement instanceof HTMLInputElement)document.activeElement.blur()
-      if(previewRef.current)select(lastMain.current,false)
-      resetSearch();setMood('all');setProviderTrack(null);setScreen(0);setMenu(null);return
+      resetSearch();openDiscovery();setProviderTrack(null);setScreen(0);setMenu(null);return
     }
     if(next===1&&screen===1){setMenu(null);return}
     if(next===1){
@@ -339,15 +403,13 @@ function App() {
       if(providerTrack&&getEmbed(providerTrack)){
         select(asTrack(providerTrack),false);setProviderTrack(providerTrack)
       }else{
-        if(previewRef.current)select(lastMain.current,false)
         const t=active.current.online
         setProviderTrack(t&&needsWidget(t)&&getEmbed(t)?t:null)
       }
     }else{
-      if(previewRef.current)select(lastMain.current,false)
       setProviderTrack(null)
     }
-    rememberQuery();setSearchFocused(false);setScreen(next);setExpanded(false);setMenu(null)
+    setSearchFocused(false);setHistoryIndex(-1);setScreen(next);setExpanded(false);setMenu(null)
   }
   const like = (track: Track) => {
     if(track.online){saveOnline(track.online);return}
@@ -359,7 +421,7 @@ function App() {
   const saveOnline = (track: OnlineTrack) => {
     rememberQuery()
     const exists = onlineFavorites.some(t => t.id === track.id)
-    const next = exists ? onlineFavorites.filter(t => t.id !== track.id) : [track, ...onlineFavorites]
+    const next = exists ? onlineFavorites.filter(t => t.id !== track.id) : [{...track,savedAt:Date.now()}, ...onlineFavorites]
     try {
       writeOnlineFavorites(next)
       setOnlineFavorites(next)
@@ -369,8 +431,7 @@ function App() {
       }
       if(!exists && previewRef.current && active.current.id===track.id){
         // Promote the running sample into the existing player without restarting it.
-        previewRef.current=false;setPreview(false);lastMain.current=active.current
-        queueRef.current=makeQueue(viewQueue().filter(canQueue),active.current,shuffle)
+        promotePreview()
       }
       toast(exists ? 'Удалено из избранного.' : 'Добавлено в избранное. Для прослушивания нужен интернет.')
     } catch {
@@ -405,14 +466,16 @@ function App() {
     const key=youtubeDraft.trim()
     if(key&&!/^[A-Za-z0-9_-]{15,150}$/.test(key)){toast('Проверь API key YouTube.');return}
     try{if(key)localStorage.setItem('zifa.youtube.apiKey',key);else localStorage.removeItem('zifa.youtube.apiKey')}
-    catch{/* session only */}
-    setYoutubeKey(key);setYoutubeConfig(false);setYoutubeQuery(key?searchTerm:'')
+    catch{toast('Не удалось сохранить ключ YouTube в браузере.');return}
+    setYoutubeKey(key);setYoutubeDraft(key);setCatalogConfig(null);setCatalogEnabled('YouTube',!!key)
+    if(key)retryYoutube(n=>n+1)
+    toast(key?'Ключ YouTube сохранён. Поиск включён.':'Поиск YouTube отключён, ключ удалён.')
   }
   const downloadTrack=async(track:OnlineTrack)=>{
     if(downloadLock.current || loading)return
     if(tracks.some(t=>t.id===offlineId(track))){toast('Уже сохранено на устройстве.');return}
     if(!downloadableCandidate(track)){toast('Для этого трека скачивание не разрешено.');return}
-    if(track.source==='Jamendo'&&!jamendoId){setJamendoConfig(true);toast('Нужен Client ID Jamendo.');return}
+    if(track.source==='Jamendo'&&!jamendoId){setCatalogConfig('Jamendo');toast('Нужен Client ID Jamendo.');return}
     const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),90000)
     downloadLock.current=true;setDownloading(track.id)
     try{
@@ -421,7 +484,7 @@ function App() {
       const local=localTrack(record,true,urls.current)
       setTracks(prev=>[local,...prev.filter(t=>t.id!==local.id)])
       setFavorites(prev=>prev.includes(local.id)?prev:[...prev,local.id])
-      const next=[track,...readOnlineFavorites().filter(t=>t.id!==track.id)]
+      const next=[{...track,savedAt:Date.now()},...readOnlineFavorites().filter(t=>t.id!==track.id)]
       try{writeOnlineFavorites(next);setOnlineFavorites(next)}catch{/* offline file already stored */}
       // Best-effort persistence request; the browser may still reclaim data.
       if(navigator.storage?.persist)void navigator.storage.persist().catch(()=>{})
@@ -432,10 +495,10 @@ function App() {
         'Не удалось сохранить через API. Скачай разрешённый файл на сайте и добавь вручную.')
     }finally{window.clearTimeout(timer);downloadLock.current=false;setDownloading(null)}
   }
-  const selectOnline = (track: OnlineTrack) => {
+  const selectOnline = (track: OnlineTrack,shelf?:OnlineTrack[]) => {
     rememberQuery()
     const downloaded=tracks.find(t=>t.id===offlineId(track))
-    if(downloaded){if(active.current.id===downloaded.id)togglePlayback();else chooseTrack(downloaded);return}
+    if(downloaded){if(active.current.id===downloaded.id)togglePlayback();else chooseTrack(downloaded,false,shelf?.map(asTrack));return}
     const backend=onlineBackend(track)
     if(backend==='external' || (backend==='apple' && !appleToken)){
       if(providerTrack?.id===track.id && ((expanded&&screen===0)||screen===1))return
@@ -452,16 +515,16 @@ function App() {
       }
       return
     }
-    if(track.source==='Jamendo' && !jamendoId){setJamendoConfig(true);toast('Для прослушивания нужен Client ID Jamendo.');return}
+    if(track.source==='Jamendo' && !jamendoId){setCatalogConfig('Jamendo');toast('Для прослушивания нужен Client ID Jamendo.');return}
     if(active.current.id===track.id){togglePlayback();return}
-    chooseTrack(asTrack(track),screen===0&&!!searchTerm&&!onlineFavorites.some(t=>t.id===track.id))
+    chooseTrack(asTrack(track),screen===0&&!!searchTerm&&!onlineFavorites.some(t=>t.id===track.id),shelf?.map(asTrack))
   }
   const addLink = () => {
     const track = trackFromLink(link,linkTitle,linkArtist)
     if(!track) {setLinkError('Нужна прямая HTTPS-ссылка на отдельный трек и его название.');return}
     if(onlineFavorites.some(t=>t.id===track.id)) {setLinkError('Этот трек уже есть в избранном.');return}
     try {
-      const next = [track,...onlineFavorites]
+      const next = [{...track,savedAt:Date.now()},...onlineFavorites]
       writeOnlineFavorites(next)
       setOnlineFavorites(next);void requestDurableStorage()
       setAdding(false);setLink('');setLinkTitle('');setLinkArtist('');setLinkError('')
@@ -475,8 +538,9 @@ function App() {
     try {
       if(id) localStorage.setItem('zifa.jamendo.clientId',id)
       else localStorage.removeItem('zifa.jamendo.clientId')
-      setJamendoId(id);setJamendoConfig(false)
-      toast(id?'Client ID сохранён на этом устройстве.':'Jamendo отключён.')
+      setJamendoId(id);setJamendoDraft(id);setCatalogConfig(null);setCatalogEnabled('Jamendo',!!id)
+      if(id)retryJamendo(n=>n+1)
+      toast(id?'Client ID сохранён. Поиск Jamendo включён.':'Поиск Jamendo отключён, Client ID удалён.')
     } catch {toast('Не удалось сохранить Client ID.')}
   }
   const select = (track: Track, autoplay = true, sample = false) => {
@@ -500,7 +564,7 @@ function App() {
       if(!autoplay)return
       const backend=onlineBackend(track.online)
       if(backend==='apple'){
-        if(!appleToken){setAppleConfig(true);toast('Подключи MusicKit в поиске Apple Music.');return}
+        if(!appleToken){setCatalogConfig('Apple Music');toast('Подключи MusicKit в поиске Apple Music.');return}
         setBusy(true)
         appleChain.current=appleChain.current.catch(()=>{}).then(async()=>{
           if(id!==generation.current)return
@@ -565,22 +629,23 @@ function App() {
 
   }
   const playPause = () => {
-    const t=previewRef.current?lastMain.current:active.current
+    const t=active.current
     if(t.online&&needsWidget(t.online)){selectOnline(t.online);return}
-    if(previewRef.current)select(lastMain.current,true)
-    else togglePlayback()
+    togglePlayback()
   }
   const canQueue=(t:Track)=>!!t.url||!!(t.online&&onlineBackend(t.online)!=='external'&&(t.source!=='Apple Music'||appleToken)&&(t.source!=='Jamendo'||jamendoId))
   const playableOnline=onlineFavorites.filter(t=>!tracks.some(local=>local.id===offlineId(t))).map(asTrack).filter(canQueue)
   const defaultQueue=[...tracks.filter(t=>t.url),...playableOnline]
   const freshTrack=(t:Track)=>t.online?(tracks.find(local=>local.id===offlineId(t.online!))||t):tracks.find(local=>local.id===t.id)
   const eligible=(t:Track)=>{const fresh=freshTrack(t);return !!fresh&&canQueue(fresh)&&(!!fresh.url||navigator.onLine)}
-  const chooseTrack=(track:Track,sample=false)=>{
-    if(!sample&&canQueue(track))queueRef.current=makeQueue(viewQueue().filter(t=>canQueue(t)&&(t.id===track.id||(!t.online&&!track.online)||!sameRecording(t,track))),track,shuffle)
+  const chooseTrack=(track:Track,sample=false,fromShelf?:Track[])=>{
+    rememberQuery()
+    if(canQueue(track))queueRef.current=makeQueue((fromShelf||viewQueue()).filter(t=>canQueue(t)&&(t.id===track.id||(!t.online&&!track.online)||!sameRecording(t,track))),track,shuffle)
     kindMoment();select(track,true,sample)
   }
   const step=(direction:-1|1,automatic=false)=>{
-    const selected=previewRef.current?lastMain.current:active.current
+    promotePreview()
+    const selected=active.current
     if(!queueRef.current||queueRef.current.order[queueRef.current.index]?.id!==selected.id){
       const list=defaultQueue.filter(eligible)
       if(!list.length){if(!automatic)toast('В очереди пока нет доступной музыки.');return}
@@ -593,7 +658,8 @@ function App() {
     else toast('Конец очереди.')
   }
   const changeShuffle=()=>{
-    const selected=previewRef.current?lastMain.current:active.current
+    promotePreview()
+    const selected=active.current
     if(canQueue(selected))queueRef.current=makeQueue(queueRef.current?.original||defaultQueue,selected,!shuffle)
     setShuffle(!shuffle)
   }
@@ -629,10 +695,10 @@ function App() {
     },250)
     return()=>window.clearInterval(timer)
   },[])
-  const shown=preview?lastMain.current:current
-  const shownPlaying=!preview&&playing
-  const shownElapsed=preview?0:elapsed
-  const shownLength=preview?lastMain.current.duration:length
+  const shown=current
+  const shownPlaying=playing
+  const shownElapsed=elapsed
+  const shownLength=length
   const isLiked=(track:Track)=>track.online?onlineFavorites.some(t=>t.id===track.id):favorites.includes(track.id)
   const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []).filter(supportedFile)
@@ -659,8 +725,8 @@ function App() {
         added.push(localTrack(record, stored, urls.current))
       }
       setTracks(prev => [...added, ...prev])
-      if(previewRef.current)select(lastMain.current,false)
-      setMood('all'); resetSearch(); setScreen(0)
+      promotePreview()
+      openDiscovery(); resetSearch(); setScreen(0)
       if(added.some(t=>t.stored))void requestDurableStorage()
       // A file import is asynchronous. Select without starting sound; clicking a track starts playback.
       if (activeTrackId.current.startsWith('d')) select(added[0], false)
@@ -689,7 +755,7 @@ function App() {
     } catch { toast('Не удалось удалить файл. Попробуй ещё раз.') }
   }
   const onTouchStart = (event: TouchEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement).closest('input, button, .mood-rail')) { start.current = null; return }
+    if ((event.target as HTMLElement).closest('input, button, .home-layout')) { start.current = null; return }
     start.current = { x: event.touches[0].clientX, y: event.touches[0].clientY }
   }
   const onTouchEnd = (event: TouchEvent<HTMLElement>) => {
@@ -714,6 +780,8 @@ function App() {
   const baseCollection=tracks.filter(t=>hasRealTracks?!!t.url:true)
   const visible=baseCollection.filter(t=>mood==='all'||t.mood===mood||listeningHistory.some(h=>h.id===t.id&&h.category===mood))
   const moodSaved=onlineOnly.filter(t=>mood==='all'||matchesMood(t,mood)||listeningHistory.some(h=>h.id===t.id&&h.category===mood))
+  // Preserve stored order for older online bookmarks without a timestamp.
+  const homeSaved=[...baseCollection,...onlineOnly.map(asTrack)].sort((a,b)=>(b.addedAt||0)-(a.addedAt||0)).slice(0,9)
   const albums = [...new Set(baseCollection.map(t => t.album))]
   const libraryTracks = collection === 'favorites' ? baseCollection.filter(t => favorites.includes(t.id))
     : collection === 'files' ? tracks.filter(t => t.url)
@@ -762,7 +830,7 @@ function App() {
 
 
   const row = (track: Track) => <div key={track.id} className={'track-row' + (track.id === current.id && !preview ? ' current' : '')}>
-    <button className="track-main" onClick={() => active.current.id===track.id&&track.url?togglePlayback():chooseTrack(track)} aria-label={'Выбрать ' + track.title}>
+    <button className="track-main" onClick={() => {rememberQuery();if(active.current.id===track.id&&track.url)togglePlayback();else chooseTrack(track)}} aria-label={'Выбрать ' + track.title}>
       <Cover track={track}/>
       <div className="track-info"><strong>{track.title}</strong><small>{track.artist}</small>
         <span className="source-line"><i className={'source-dot ' + (track.url ? 'local' : track.source.toLowerCase())}/>
@@ -772,11 +840,11 @@ function App() {
       <span className="track-time">{track.duration ? clock(track.duration) : '—'}</span>
     </button>
     <button className={'icon-button tiny ' + (favorites.includes(track.id) ? 'liked' : '')}
-      onClick={() => like(track)} aria-label="Избранное"><Heart size={18} fill={favorites.includes(track.id) ? 'currentColor' : 'none'}/></button>
+      onClick={() => {rememberQuery();like(track)}} aria-label="Избранное"><Heart size={18} fill={favorites.includes(track.id) ? 'currentColor' : 'none'}/></button>
     <button className="icon-button tiny" onClick={() => setMenu(track)} aria-label="Действия с треком"><MoreHorizontal size={19}/></button>
   </div>
 
-  const onlineRow = (track: OnlineTrack) => {
+  const onlineRow = (track: OnlineTrack,shelf?:OnlineTrack[]) => {
     const local=tracks.find(t=>t.id===offlineId(track))
     const existingLocal=local||matched.find(t=>sameRecording(t,track))
     const liked = local ? favorites.includes(local.id) : onlineFavorites.some(t => t.id === track.id)
@@ -787,21 +855,21 @@ function App() {
       <div className="online-track-link online-track-info">
         <Cover track={asTrack(track)}/>
         <div className="track-info">
-          <strong>{track.title}</strong><small>{track.artist}</small>
+          <strong>{track.title}</strong><small>{shelf?<button type="button" className="artist-search" aria-label={'Найти исполнителя '+track.artist} onClick={()=>searchArtist(track.artist)}>{track.artist}</button>:track.artist}</small>
           <a className="source-line source-link" href={track.href} target="_blank" rel="noopener noreferrer" aria-label={`Открыть ${track.title} в ${track.source}`}>
             {track.source==='YouTube'?<img className="yt-icon" src={youtubeIcon} alt=""/>:<i className={'source-dot '+(track.source==='Audius'?'audius':track.source==='Apple Music'?'apple':'other')}/>} {track.source} · {local?'на устройстве':track.source==='YouTube'?'видео':track.source==='Openverse'?(track.license?'лицензия '+track.license+' · проверить':'на сайте'):onlineBackend(track)==='audio'?'онлайн':'на сервисе'}
           </a>
         </div>
         <span className="track-time">{track.duration?clock(track.duration):'—'}</span>
       </div>
-      {canPlay?<button className="icon-button tiny online-play" onClick={()=>existingLocal?(active.current.id===existingLocal.id?togglePlayback():chooseTrack(existingLocal)):selectOnline(track)}
+      {canPlay?<button className="icon-button tiny online-play" onClick={()=>{rememberQuery();if(existingLocal){if(active.current.id===existingLocal.id)togglePlayback();else chooseTrack(existingLocal,false,shelf?.map(asTrack))}else selectOnline(track,shelf)}}
         aria-label={`${selected&&(playing||busy)?'Пауза':'Play'}: ${track.title}`} title={onlineBackend(track)==='external'||(track.source==='Apple Music'&&!appleToken)?'Открыть плеер сервиса в полном поиске':selected&&playing?'Пауза':'Воспроизвести'}>
-        {selected&&busy?<span className="search-spinner"/>:selected&&playing?<Pause size={19} fill="currentColor"/>:<Play size={19}/>}
+        {selected&&busy?<OrnamentLoader size={22}/>:selected&&playing?<Pause size={19} fill="currentColor"/>:<Play size={19}/>}
       </button>:<a className="online-external" href={track.href} target="_blank" rel="noopener noreferrer" aria-label={`Слушать в ${track.source}: ${track.title}`}><ExternalLink size={16}/></a>}
-      {canDownload && <button className="icon-button tiny download-track" aria-label={'Скачать разрешённый трек: '+track.title} title="Сохранить для офлайн" disabled={!!downloading} onClick={()=>void downloadTrack(track)}>
-        {downloading===track.id?<span className="search-spinner"/>:<Download size={17}/>}
+      {canDownload && <button className="icon-button tiny download-track" aria-label={'Скачать разрешённый трек: '+track.title} title="Сохранить для офлайн" disabled={!!downloading} onClick={()=>{rememberQuery();void downloadTrack(track)}}>
+        {downloading===track.id?<OrnamentLoader size={22}/>:<Download size={17}/>}
       </button>}
-      <button className={'icon-button tiny '+(liked?'liked':'')} onClick={()=>local?like(local):saveOnline(track)}
+      <button className={'icon-button tiny '+(liked?'liked':'')} onClick={()=>{rememberQuery();if(local)like(local);else saveOnline(track)}}
         aria-label={`${liked?'Удалить из избранного':'Добавить в избранное'}: ${track.title}`} aria-pressed={liked}>
         <Heart size={19} fill={liked?'currentColor':'none'}/>
       </button>
@@ -818,8 +886,8 @@ function App() {
       {searchTerm.length<2?<p className="search-empty">Введи минимум два символа.</p>:
         state.status==='error'?<div className="search-status"><p>{state.error}</p><button className="text-button" onClick={retry}>Повторить</button></div>:
         state.status==='idle'?<p className="search-empty">Выполни поиск.</p>:
-        state.status!=='ready'?<div className="search-status" role="status"><span className="search-spinner"/>Ищем в {name}…</div>:
-        list.length?<>{(expanded?list:list.slice(0,5)).map(onlineRow)}
+        state.status!=='ready'?<div className="search-status" role="status"><OrnamentLoader size={20}/>Ищем в {name}…</div>:
+        list.length?<>{(expanded?list:list.slice(0,5)).map(t=>onlineRow(t))}
           {!expanded&&list.length>5&&<button className="import-button" onClick={()=>setExpanded(true)}>Все результаты {name} <ChevronRight size={16}/></button>}</>:
         <p className="search-empty">{state.tracks.length?'Совпадения показаны выше.':'Ничего не найдено в '+name+'.'}</p>}
     </div>
@@ -829,7 +897,7 @@ function App() {
     play:()=>{if(audio.current?.paused&&!busy)togglePlayback()},pause:()=>pauseNative(),stop:()=>{pauseNative();if(audio.current&&Number.isFinite(audio.current.duration))audio.current.currentTime=0},
     next:()=>step(1),previous:()=>step(-1),seek:(seconds)=>{const p=audio.current;if(p&&Number.isFinite(p.duration))p.currentTime=Math.max(0,Math.min(p.duration,seconds))}
   }})
-  return <div className="app-shell">
+  return <div className="app-shell" data-app-version={APP_VERSION}>
     <input ref={input} type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden disabled={loading || importing} onChange={event => { void importFiles(event) }}/>
     <audio ref={audio} loop={repeat==='one' && !preview} preload="none"
       onPlay={() => {if(active.current.online?.source!=='Apple Music')setPlaying(true)}} onPause={() => {if(active.current.online?.source!=='Apple Music')setPlaying(false)}}
@@ -855,24 +923,38 @@ function App() {
     <main className={'screen screen-' + screen} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={() => { start.current = null }}>
       {screen === 0 && <>
         <header className="topbar">
-          <button type="button" className="wordmark home-brand" onClick={()=>navigate(0)} aria-label="ZIFA MUSIC — на главную"><span className="brand-mark"><AudioLines size={21}/></span>ZIFA <span>MUSIC</span></button>
+          <button type="button" className="wordmark home-brand" onClick={()=>navigate(0)} aria-label="ZIFA MUSIC — на главную" title={'ZIFA MUSIC '+APP_VERSION}><span className="brand-mark"><AudioLines size={21}/></span>ZIFA <span>MUSIC</span></button>
           <button className="icon-button" title="Добавить музыку" disabled={loading || importing} onClick={() => {setAdding(true);setLinkError('')}}><CirclePlus size={24}/></button>
         </header>
-        <div className="search-wrap" onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget)){window.clearTimeout(searchBlurTimer.current);searchBlurTimer.current=window.setTimeout(()=>setSearchFocused(false),220)}}}><form className="search" onSubmit={event => { event.preventDefault(); if(!searchTerm)return; rememberQuery();setSearchFocused(false);setYoutubeQuery(searchTerm);setExpanded(true) }}>
+        <div className="search-wrap" onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget)){window.clearTimeout(searchBlurTimer.current);searchBlurTimer.current=window.setTimeout(()=>{setSearchFocused(false);setHistoryIndex(-1)},160)}}}><form className="search" onSubmit={event => { event.preventDefault(); if(searchTerm.length<2)return; if(historyIndex>=0&&historySuggestions[historyIndex]){chooseHistory(historySuggestions[historyIndex]);return} rememberQuery();setYoutubeQuery(searchTerm);setExpanded(true) }}>
           {expanded && <button type="button" className="icon-button" onClick={() => {setExpanded(false);setProviderTrack(null)}} aria-label="Назад"><ArrowLeft size={19}/></button>}
-          <Search size={20}/>
-          <input aria-label="Поиск музыки" placeholder="Найти музыку" value={query} onFocus={()=>{window.clearTimeout(searchBlurTimer.current);setSearchFocused(true)}} onChange={event => { if(previewRef.current) select(lastMain.current,false);setProviderTrack(null);setQuery(event.target.value);setVersionsOpen([]); setSource('Все') }}/>
-          {query && <button type="button" className="icon-button tiny" onClick={() => {setProviderTrack(null);if(previewRef.current)select(lastMain.current,false);resetSearch()}} aria-label="Очистить"><X size={17}/></button>}
+          <button type="submit" className="search-submit" aria-label="Найти музыку" title="Начать поиск"><Search size={20}/></button>
+          <input enterKeyHint="search" aria-label="Поиск музыки" placeholder="Найти музыку" value={query}
+            autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={historySuggestions.length>0} aria-controls={historySuggestions.length?'search-history-options':undefined} aria-activedescendant={historyIndex>=0&&historySuggestions[historyIndex]?'history-option-'+historyIndex:undefined}
+            onFocus={()=>{window.clearTimeout(searchBlurTimer.current);setSearchFocused(true)}}
+            onClick={()=>{window.clearTimeout(searchBlurTimer.current);setSearchFocused(true)}}
+            onKeyDown={event=>{
+              if(event.key==='Escape'){setSearchFocused(false);setHistoryIndex(-1);return}
+              if(!historySuggestions.length)return
+              if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+                event.preventDefault()
+                setHistoryIndex(i=>event.key==='ArrowDown'?Math.min(i+1,historySuggestions.length-1):Math.max(-1,i-1))
+              }
+            }}
+            onChange={event => { promotePreview();if(!event.target.value.trim()){setExpanded(false);setYoutubeQuery('')}setSearchFocused(true);setHistoryIndex(-1);setProviderTrack(null);setQuery(event.target.value);setVersionsOpen([]);setSource('Все') }}/>
+          {query && <button type="button" className="icon-button tiny" onClick={() => {setProviderTrack(null);promotePreview();resetSearch(true)}} aria-label="Очистить"><X size={17}/></button>}
         </form>
-        {searchFocused&&!text&&!expanded&&searchHistory.length>0&&<div className="search-history">
-          <div className="search-group-title">Недавние запросы <button className="text-button" type="button" onClick={()=>{clearSearchHistory();setSearchHistory([])}}>Очистить историю</button></div>
-          {searchHistory.slice(0,8).map(term=><button type="button" key={term} className="history-item" onClick={()=>{setQuery(term);setSearchFocused(false);setSource('Все');setSearchHistory(saveSearchHistory(term))}}><Search size={15}/><span>{term}</span></button>)}
+        {historySuggestions.length>0&&<div className="search-history search-suggestions">
+          <div className="suggestion-head"><span>Недавние запросы</span><button className="text-button" type="button" onPointerDown={e=>e.preventDefault()} onClick={eraseSearchHistory}>Очистить</button></div>
+          <div id="search-history-options" role="listbox" aria-label="Подходящие прошлые запросы">
+            {historySuggestions.map((term,i)=><button type="button" id={'history-option-'+i} role="option" aria-selected={historyIndex===i} key={term} className={'history-item'+(historyIndex===i?' selected':'')} onPointerDown={e=>e.preventDefault()} onClick={()=>chooseHistory(term)}><History size={11}/><span>{term}</span></button>)}
+          </div>
         </div>}
         </div>
         {expanded || text ? <section className="search-results">
           <div className="section-heading"><h1>{expanded ? 'Результаты поиска' : 'Быстрый поиск'}</h1>
-            {!expanded && <button className="text-button" onClick={() => {setYoutubeQuery(searchTerm);setExpanded(true)}}>Все <ChevronRight size={16}/></button>}</div>
-          <div className="chips search-chips">{['Все','Мои файлы','Audius','Jamendo','Apple Music','YouTube','Openverse'].map(s =>
+            {!expanded && <button className="text-button" onClick={() => {rememberQuery();setYoutubeQuery(searchTerm);setExpanded(true)}}>Все <ChevronRight size={16}/></button>}</div>
+          <div className="chips search-chips">{['Все','Мои файлы',...activeCatalogs].map(s =>
             <button key={s} className={s===source?'active':''} onClick={() => setSource(s)}>{s}</button>)}</div>
           {showLocal && <div className="search-group">
             <div className="search-group-title">На устройстве <span>{matched.length}</span></div>
@@ -881,7 +963,7 @@ function App() {
           </div>}
           {showLocal && savedMatched.length>0 && <div className="search-group">
             <div className="search-group-title">Сохранённые онлайн <span>{savedMatched.length}</span></div>
-            {(expanded?savedMatched:savedMatched.slice(0,3)).map(onlineRow)}
+            {(expanded?savedMatched:savedMatched.slice(0,3)).map(t=>onlineRow(t))}
           </div>}
           {merged.length>0&&<div className="search-group">
             <div className="search-group-title">Доступные версии <span>{merged.length}</span></div>
@@ -890,85 +972,88 @@ function App() {
               <button className="text-button version-button" onClick={()=>setVersionsOpen(prev=>prev.includes(g.best.id)?prev.filter(id=>id!==g.best.id):[...prev,g.best.id])}>
                 {versionsOpen.includes(g.best.id)?'Свернуть':'Другие версии ('+g.alternatives.length+')'} <ChevronRight size={14}/>
               </button>
-              {versionsOpen.includes(g.best.id)&&g.alternatives.map(onlineRow)}
+              {versionsOpen.includes(g.best.id)&&g.alternatives.map(t=>onlineRow(t))}
             </div>)}
             {!expanded&&merged.length>3&&<button className="import-button" onClick={()=>setExpanded(true)}>Все совпадения <ChevronRight size={16}/></button>}
           </div>}
           {(showAudius || showApple || showJamendo || showYouTube || showOpenverse) && searchTerm.length>=2 && <p className="hint online-hint">▶ — прослушать. ♡ — сохранить.</p>}
           {showAudius && catalogGroup('Audius',audius,()=>retryAudius(n=>n+1))}
-          {showJamendo && <>
-            {jamendoId && catalogGroup('Jamendo',jamendo,()=>retryJamendo(n=>n+1))}
-            <div className="search-group">
-              <button className="text-button" onClick={()=>setJamendoConfig(v=>!v)}>{jamendoId?'Настроить Jamendo':'Подключить поиск Jamendo'} <ChevronRight size={15}/></button>
-              {jamendoConfig && <div className="catalog-config">
-                <p className="hint">Нужен собственный Client ID. <a href="https://developer.jamendo.com/" target="_blank" rel="noopener noreferrer">Получить в Jamendo</a>. Хранится только в браузере.</p>
-                <input aria-label="Client ID Jamendo" placeholder="Client ID" value={jamendoDraft} onChange={e=>setJamendoDraft(e.target.value)} autoComplete="off"/>
-                <button className="import-button" onClick={saveJamendo}>Сохранить настройку</button>
-              </div>}
-            </div>
-          </>}
-          {showApple && <>
-            {catalogGroup('Apple Music',apple,()=>retryApple(n=>n+1))}
-            <div className="search-group">
-              <button className="text-button" onClick={()=>setAppleConfig(v=>!v)}>{appleToken?'Настройки Apple Music':'Подключить Apple Music'} <ChevronRight size={15}/></button>
-              {appleConfig && <div className="catalog-config">
-                <p className="hint">Для Play прямо из быстрого поиска нужен собственный <a href="https://developer.apple.com/musickit/" target="_blank" rel="noopener noreferrer">MusicKit Developer Token</a> (не закрытый ключ). Для полной музыки требуется активная подписка.</p>
-                <input type="password" aria-label="MusicKit Developer Token" placeholder="Developer Token" value={appleDraft} onChange={e=>setAppleDraft(e.target.value)} autoComplete="off"/>
-                <button className="import-button" onClick={()=>void connectApple()} disabled={appleConnecting}>Подключить MusicKit</button>
-                {appleToken && <button className="text-button" onClick={()=>void authorizeApple()} disabled={appleConnecting}>Войти в Apple Music</button>}
-              </div>}
-            </div>
-          </>}
+          {showJamendo && catalogGroup('Jamendo',jamendo,()=>retryJamendo(n=>n+1))}
+          {showApple && catalogGroup('Apple Music',apple,()=>retryApple(n=>n+1))}
           {showOpenverse && catalogGroup('Openverse',openverse,()=>retryOpenverse(n=>n+1))}
-          {showYouTube && <div className="search-group">
-            {youtubeKey && youtubeQuery===searchTerm && searchTerm.length>=2?catalogGroup('YouTube',youtube,()=>retryYoutube(n=>n+1)):
-              <div className="search-group-title"><span className="online-source"><img className="yt-icon" src={youtubeIcon} alt=""/>YouTube</span></div>}
-            {youtubeKey && youtubeQuery!==searchTerm&&searchTerm.length>=2&&<button className="text-button" onClick={()=>setYoutubeQuery(searchTerm)}>Искать в YouTube <Search size={15}/></button>}
-            <button className="text-button" onClick={()=>setYoutubeConfig(v=>!v)}>{youtubeKey?'Настройки YouTube':'Подключить поиск YouTube'} <ChevronRight size={15}/></button>
-            {youtubeConfig&&<div className="catalog-config">
-              <p className="hint">Нужен свой ключ YouTube Data API v3 из <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud</a>. Поиск расходует квоту; запускается после Enter или отдельной кнопкой.</p>
-              <p className="hint">Запросы идут в Google, видео — в официальном видимом плеере. Ссылки и ключ хранятся только в браузере. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">Условия YouTube</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Политика Google</a>.</p>
-              <input type="password" aria-label="YouTube API key" placeholder="YouTube API key" value={youtubeDraft} onChange={e=>setYoutubeDraft(e.target.value)} autoComplete="off"/>
-              <button className="import-button" onClick={saveYoutubeKey}>Сохранить ключ</button>
-            </div>}
-          </div>}
-          {(source==='Все'||source==='YouTube'||source==='Openverse') && searchTerm.length>=2 && <div className="search-group external-search">
-            <div className="search-group-title">Искать также на сайтах</div>
-            {[
-              ['YouTube Music','https://music.youtube.com/search?q='],
-              ['Spotify','https://open.spotify.com/search/'],
-              ['SoundCloud','https://soundcloud.com/search/sounds?q='],
-              ['Deezer','https://www.deezer.com/search/'],
-              ['Jamendo','https://www.jamendo.com/search?q='],
-              ['Bandcamp','https://bandcamp.com/search?q='],
-              ['YouTube','https://www.youtube.com/results?search_query='],
-              ['Openverse','https://openverse.org/search/audio?q='],
-            ].map(([name,url])=><a key={name} href={url+encodeURIComponent(searchTerm)} target="_blank" rel="noopener noreferrer">{name}<ExternalLink size={15}/></a>)}
-            <a href="https://freemusicarchive.org/" target="_blank" rel="noopener noreferrer">Free Music Archive <ExternalLink size={15}/></a>
-          </div>}
+          {showYouTube && (youtubeQuery===searchTerm&&searchTerm.length>=2?catalogGroup('YouTube',youtube,()=>retryYoutube(n=>n+1)):
+            <div className="search-group">
+              <div className="search-group-title"><span className="online-source"><img className="yt-icon" src={youtubeIcon} alt=""/>YouTube</span></div>
+              {searchTerm.length>=2?<button className="text-button" onClick={()=>{rememberQuery();setYoutubeQuery(searchTerm)}}>Искать в YouTube <Search size={15}/></button>:<p className="search-empty">Введи минимум два символа.</p>}
+            </div>)}
+          <section className="search-group source-settings" aria-label="Источники поиска">
+            <div className="search-group-title">Источники поиска <span className="source-settings-tools"><small className="release-number">{APP_VERSION}</small><button type="button" className="icon-button tiny source-config-button" aria-label="Настройки подключений" title="Настройки подключений" onClick={()=>setCatalogConfig('connections')}><Settings size={19}/></button></span></div>
+            <div className="source-choices">
+              {SEARCH_CATALOGS.map(name=>{
+                const enabled=activeCatalogs.includes(name),requiresKey=!catalogCredential(name,jamendoId,youtubeKey)
+                return <div key={name} className={'source-pill'+(enabled?' enabled':'')}>
+                  <button type="button" className={'source-choice'+(enabled?' enabled':'')+(requiresKey?' needs-key':'')} aria-pressed={enabled} aria-label={name+(requiresKey?' — подключить':' — '+(enabled?'включён':'отключён'))} title={requiresKey?'Нужен собственный ключ':enabled?'Исключить из поиска':'Включить в поиск'} onClick={()=>toggleCatalog(name)}>
+                    {name==='YouTube'?<img className="yt-icon" src={youtubeIcon} alt=""/>:null}<span>{name}</span>{requiresKey?<KeyRound size={12}/>:enabled?<Check size={13}/>:null}
+                  </button>
+                  <a className="source-website-link" href={catalogWebsite(name,searchTerm)} onClick={rememberQuery} target="_blank" rel="noopener noreferrer" aria-label={'Сайт '+name} title={'Открыть сайт '+name}><ExternalLink size={12}/></a>
+                </div>
+              })}
+            </div>
+            <p className="hint source-settings-hint">{activeCatalogs.length===0?'Онлайн-поиск отключён. Личные файлы доступны.':'Яркие источники участвуют в поиске.'} {(!jamendoId||!youtubeKey)&&'Значок ключа — нужно подключение.'}</p>
+          </section>
+          {searchTerm.length>=2 && <section className="search-group external-search" aria-label="Поиск на сайтах">
+            <div className="search-group-title">Поиск на сайтах <span>Открываются отдельно</span></div>
+            <div className="source-choices">
+              {WEB_SEARCH_SITES.map(([name])=>{
+                const enabled=webSearchSites.includes(name)
+                return <div key={name} className={'source-pill'+(enabled?' enabled':'')}>
+                  <button className={'source-choice'+(enabled?' enabled':'')} type="button" aria-pressed={enabled} aria-label={name+' — '+(enabled?'ссылка включена':'ссылка отключена')} onClick={()=>toggleWebSite(name)}>{name}{enabled&&<Check size={13}/>}</button>
+                  {enabled?<a className="source-website-link" href={webSearchWebsite(name,searchTerm)} onClick={rememberQuery} target="_blank" rel="noopener noreferrer" aria-label={'Сайт '+name} title={'Открыть сайт '+name}><ExternalLink size={12}/></a>:<span className="source-website-link unavailable" title="Включи ссылку"><ExternalLink size={12}/></span>}
+                </div>
+              })}
+            </div>
+            <p className="hint source-settings-hint">Название — переключатель; маленькая стрелка — переход на сайт. Это ссылки, не внутренний поиск.</p>
+          </section>}
           <button className="import-button" onClick={()=>{setAdding(true);setLinkError('')}}><CirclePlus size={16}/> Добавить трек по ссылке</button>
         </section> : <div className="home-layout">
-          <aside className="mood-rail" aria-label="Настроение">
-            {moods.map(({id,label,Icon}) => <button key={id} className={'mood-button '+(mood === id ? 'active' : '')}
-              onClick={() => {setMood(id);setRecommendRefresh(0);setSearchFocused(false)}} title={label}><Icon size={22} strokeWidth={1.65}/><span>{label}</span></button>)}
+          <aside className="mood-rail" aria-label="Настроение и жанры">
+            {moods.map(({id,label,Icon}) => <button key={id} className={'mood-button '+(!genre&&!personalOpen&&mood===id?'active':'')}
+              onClick={()=>openDiscovery(id)} title={label}><Icon size={22} strokeWidth={1.65}/><span>{label}</span></button>)}
+            <div className="rail-divider" aria-hidden="true"/>
+            {discoveryGenres.map(item=>{const Icon=genreIcons[item.id];return <button key={item.id} type="button" className={'mood-button '+(genre===item.id?'active':'')} aria-pressed={genre===item.id} onClick={()=>openDiscovery('all',item.id)} title={item.label}><Icon size={21} strokeWidth={1.6}/><span>{item.label}</span></button>})}
           </aside>
-          <section className="track-list">
-            <div className="section-heading"><h1>{mood==='all'?'Моя музыка':moods.find(m=>m.id===mood)?.label}</h1><span className="count">{visible.length + moodSaved.length + (mood!=='all'?recommendations.tracks.length:0)}</span></div>
-            <p className="hint">{loading ? 'Загрузка медиатеки…' : importing ? importStatus : mood!=='all'?'Музыка по настроению':hasRealTracks ? 'Личные файлы и сохранённые треки' : 'Демо-коллекция'}</p>
-            {visible.map(row)}
-            {moodSaved.length>0 && <div className="saved-online-group">
-              <div className="search-group-title">Сохранённые онлайн <span>{moodSaved.length}</span></div>
-              {moodSaved.map(onlineRow)}
-            </div>}
-            {mood==='all'&&<button className="import-button" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить свои MP3 / FLAC</button>}
-            {recommendations.status!=='idle'&&<div className="search-group mood-discovery">
-              <div className="search-group-title"><span>{mood==='all'?'Для тебя':'Рекомендации'}</span><button className="icon-button tiny" onClick={()=>setRecommendRefresh(n=>n+1)} title="Обновить подборку" aria-label="Обновить подборку"><RefreshCw size={17}/></button></div>
-              {recommendations.status==='loading'?<div className="search-status" role="status"><span className="search-spinner"/>Подбираем музыку…</div>:
-                recommendations.status==='error'?<p className="search-empty">Каталоги недоступны. Сохранённые файлы остаются на устройстве.</p>:
-                recommendations.tracks.length?recommendations.tracks.slice(0,mood==='all'?6:12).map(onlineRow):<p className="search-empty">Пока нет новых совпадений. Попробуй обновить подборку.</p>}
-              {recommendations.partial&&<p className="hint">Некоторые каталоги сейчас недоступны.</p>}
-            </div>}
-            {mood!=='all'&&<button className="import-button" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить свои MP3 / FLAC</button>}
+          <section className="track-list" key={detailKey||'home'}>
+            {detailKey?<><div className="section-heading discovery-detail-heading">
+              <button type="button" className="text-button discovery-back" onClick={()=>openDiscovery()} aria-label="Ко всем подборкам"><ArrowLeft size={20}/></button>
+              <h1>{detailLabel}</h1>
+              <button className="icon-button tiny" onClick={()=>setRecommendRefresh(n=>n+1)} title="Обновить подборку" aria-label="Обновить подборку"><RefreshCw size={17}/></button>
+            </div>
+            <DiscoveryFeed key={detailKey+'-'+recommendRefresh} label={detailLabel||''} mood={mood} genre={genre||undefined} catalogs={activeCatalogs} jamendoId={jamendoId} artists={taste.artists} genres={taste.genres} excludedIds={personalOpen?excludedRecommendations:[]} refresh={recommendRefresh} renderTrack={onlineRow}/>
+            </>:<>
+              <div className="section-heading"><h1>Моя музыка</h1><span className="count">{homeSaved.length}</span></div>
+              <p className={'hint'+(loading?' loading-hint':'')}>{loading&&<OrnamentLoader size={19}/>} {loading?'Загрузка медиатеки…':importing?importStatus:hasRealTracks?'Личные файлы и сохранённые треки':'Демо-коллекция'}</p>
+              <div className="home-recent" aria-label="Последние сохранённые">
+                {homeSaved.length>0&&homeSaved.every(t=>t.online)&&<div className="search-group-title">Сохранённые онлайн <span>{homeSaved.length}</span></div>}
+                {homeSaved.map(t=>t.online?onlineRow(t.online):row(t))}
+              </div>
+              <button className="import-button" disabled={loading || importing} onClick={()=>input.current?.click()}><CirclePlus size={19}/> Добавить свои MP3 / FLAC</button>
+              {recSources&&<section className="search-group mood-discovery" aria-label="Для тебя">
+                <div className="search-group-title personal-heading">
+                  <button type="button" className="discovery-open" aria-label="Открыть подборку Для тебя" onClick={()=>openDiscovery('all',null,true)}><strong>Для тебя</strong><ChevronRight size={17}/></button>
+                  <button className="icon-button tiny" onClick={()=>setRecommendRefresh(n=>n+1)} title="Обновить подборку" aria-label="Обновить подборку"><RefreshCw size={17}/></button>
+                </div>
+                {recommendations.status==='loading'?<div className="search-status" role="status"><OrnamentLoader size={20}/>Подбираем музыку…</div>:
+                  recommendations.status==='error'?<p className="search-empty">Каталоги недоступны. Сохранённые файлы остаются на устройстве.</p>:
+                  recommendations.tracks.length?recommendations.tracks.slice(0,9).map(t=>onlineRow(t,recommendations.tracks)):<p className="search-empty">Пока нет новых совпадений. Попробуй обновить подборку.</p>}
+                {recommendations.partial&&<p className="hint">Некоторые каталоги сейчас недоступны.</p>}
+              </section>}
+              <div className="discovery-directory">
+                <h2 className="discovery-directory-title">По жанрам</h2>
+                {discoveryGenres.map(item=><DiscoveryShelf key={item.id} label={item.label} genre={item.id} catalogs={activeCatalogs} jamendoId={jamendoId} artists={taste.artists} genres={taste.genres} renderTrack={onlineRow} onOpen={()=>openDiscovery('all',item.id)}/>)}
+                <h2 className="discovery-directory-title">По настроению</h2>
+                {moods.filter(item=>item.id!=='all').map(item=><DiscoveryShelf key={item.id} label={item.label} mood={item.id} catalogs={activeCatalogs} jamendoId={jamendoId} artists={taste.artists} genres={taste.genres} renderTrack={onlineRow} onOpen={()=>openDiscovery(item.id)}/>)}
+              </div>
+            </>}
           </section>
         </div>}
       </>}
@@ -982,20 +1067,22 @@ function App() {
           <div className="track-origin">{widgetTrack.source} · онлайн</div>
           {widget?<iframe key={widgetTrack.id} src={widget.url} title={'Плеер '+widgetTrack.source} referrerPolicy="strict-origin-when-cross-origin" height={widget.height} allow="autoplay; encrypted-media; fullscreen" allowFullScreen/>:<a className="import-button" href={widgetTrack.href} target="_blank" rel="noopener noreferrer">Открыть источник <ExternalLink size={17}/></a>}
           <a className="text-button source-link" href={widgetTrack.href} target="_blank" rel="noopener noreferrer">Открыть в {widgetTrack.source}<ExternalLink size={14}/></a>
-        </div>:<div className="player-content">
+        </div>:<div className="player-content native-player">
           <Cover track={current} large/>
           <div className="song-heading"><div><h1>{current.title}</h1><p>{current.artist}</p></div>
             <button className={'icon-button '+(isLiked(current)?'liked':'')} onClick={() => like(current)} aria-label="Избранное"><Heart size={26} fill={isLiked(current)?'currentColor':'none'}/></button></div>
           <div className="track-origin">{current.online?current.source+' · онлайн':current.url ? (current.stored ? 'Личный файл · на устройстве' : 'Личный файл · только в этой сессии') : current.source+' · демонстрационный трек без аудио'}</div>
+          <div className="player-controls-area">
           <input aria-label="Перемотка" className="seek" type="range" min={0} max={length || 1}
             value={Math.min(elapsed,length || 1)} disabled={!(current.url||current.online) || busy} onChange={event => seek(Number(event.target.value))}/>
           <div className="times"><span>{clock(elapsed)}</span><span>{clock(length)}</span></div>
           <div className="play-controls">
             <button className={'icon-button '+(shuffle?'accent':'')} onClick={changeShuffle} aria-label="Случайный порядок" aria-pressed={shuffle}><Shuffle size={22}/></button>
             <button className="icon-button" onClick={() => step(-1)} aria-label="Предыдущий"><SkipBack size={28} fill="currentColor"/></button>
-            <button className="play-large" onClick={playPause} aria-label={playing?'Пауза':'Воспроизвести'}>{playing?<Pause size={31} fill="currentColor"/>:<Play size={31} fill="currentColor"/>}</button>
+            <button className="play-large" onClick={playPause} aria-label={playing?'Пауза':'Воспроизвести'}>{busy?<OrnamentLoader size={36} inverse/>:playing?<Pause size={31} fill="currentColor"/>:<Play size={31} fill="currentColor"/>}</button>
             <button className="icon-button" onClick={() => step(1)} aria-label="Следующий"><SkipForward size={28} fill="currentColor"/></button>
             <button className={'icon-button '+(repeat!=='off'?'accent':'')} onClick={() => setRepeat(cycleRepeat(repeat))} aria-label="Повтор" aria-pressed={repeat!=='off'} title={repeat==='off'?'Повтор выключен':repeat==='all'?'Повтор всей очереди':'Повтор одного трека'}>{repeat==='one'?<Repeat1 size={22}/>:<Repeat size={22}/>}</button>
+          </div>
           </div>
           {!current.url && !current.online && <button className="import-button" disabled={loading || importing} onClick={() => input.current?.click()}><CirclePlus size={19}/> Добавить настоящий аудиофайл</button>}
         </div>}
@@ -1006,7 +1093,7 @@ function App() {
           {([{id:'favorites',label:'Избранное'},{id:'albums',label:'Альбомы'},{id:'files',label:'Мои файлы'},{id:'playlists',label:'Плейлисты'}] as const).map(c =>
             <button key={c.id} className={collection===c.id?'active':''} onClick={()=>{setCollection(c.id);setAlbum(null);setPlaylistId(null)}}>{c.label}</button>)}
         </div>
-        {collection==='files' && <p className="hint">{loading ? 'Загрузка…' : importing ? importStatus : `${tracks.filter(t => t.stored).length} сохранено · ${(tracks.reduce((sum, t) => sum + (t.stored ? t.size ?? 0 : 0), 0) / 1048576).toFixed(1)} МБ`}</p>}
+        {collection==='files' && <p className={'hint'+(loading?' loading-hint':'')}>{loading&&<OrnamentLoader size={32}/>} {loading ? 'Загрузка…' : importing ? importStatus : `${tracks.filter(t => t.stored).length} сохранено · ${(tracks.reduce((sum, t) => sum + (t.stored ? t.size ?? 0 : 0), 0) / 1048576).toFixed(1)} МБ`}</p>}
         {collection==='playlists'?<div className="playlist-section">
           {selectedPlaylist?<><div className="playlist-header"><button className="text-button back-link" onClick={()=>setPlaylistId(null)}><ArrowLeft size={17}/><strong>{selectedPlaylist.name}</strong></button>
             <button className="icon-button tiny" aria-label="Переименовать плейлист" onClick={()=>{setPlaylistDraft(selectedPlaylist.name);setPlaylistDialog({kind:'rename',id:selectedPlaylist.id})}}><Pencil size={17}/></button>
@@ -1025,7 +1112,7 @@ function App() {
           {libraryTracks.map(row)}
           {collection==='favorites' && onlineOnly.length>0 && <div className="saved-online-group">
             <div className="search-group-title">Онлайн <span>{onlineOnly.length}</span></div>
-            {onlineOnly.map(onlineRow)}
+            {onlineOnly.map(t=>onlineRow(t))}
           </div>}
           {!libraryTracks.length && !(collection==='favorites' && onlineOnly.length) && <div className="empty"><Heart size={30} strokeWidth={1.3}/><p>{collection==='favorites'?'Нажми на сердечко рядом с любимым треком.':'Добавь собственные аудиофайлы.'}</p></div>}
         </>}
@@ -1033,9 +1120,9 @@ function App() {
 
     </main>
     <div className="bottom">
-      {downloading&&<div className="import-status" role="status">Сохраняем разрешённый трек…</div>}
-      {importing && <div className="import-status" role="status">{importStatus}</div>}
-      {streamStatus&&!notice&&!importing&&<div className="notice" role="status">{streamStatus}</div>}
+      {downloading&&<div className="import-status" role="status"><OrnamentLoader size={26}/> Сохраняем разрешённый трек…</div>}
+      {importing && <div className="import-status" role="status"><OrnamentLoader size={26}/>{importStatus}</div>}
+      {streamStatus&&!notice&&!importing&&<div className="notice" role="status">{streamStatus.startsWith('Восстанавливаем')&&<OrnamentLoader size={26}/>} {streamStatus}</div>}
       {visibleEasterMessage&&!notice&&!streamStatus&&!importing&&<div className="easter-notice" role="status"><Heart size={16}/>{visibleEasterMessage}</div>}
       {notice && !importing && <div role="status" className="notice">{notice}<button className="icon-button tiny" onClick={()=>setNotice('')} aria-label="Закрыть"><X size={16}/></button></div>}
       {screen===0 && expanded && providerTrack && getEmbed(providerTrack) && <div className="expanded-provider">
@@ -1049,7 +1136,7 @@ function App() {
       {screen!==1 && !(screen===0&&expanded&&providerTrack) && <div className="mini-player">
         <div className="mini-progress" style={{width: (shownLength ? Math.min(100,shownElapsed/shownLength*100) : 0)+'%'}}/>
         <button className="mini-title" onClick={()=>navigate(1)}><Cover track={shown}/><span><strong>{shown.title}</strong><small>{shown.artist}</small></span></button>
-        <button className="icon-button" onClick={playPause} aria-label={shownPlaying?'Пауза':'Воспроизвести'}>{shownPlaying?<Pause size={23} fill="currentColor"/>:<Play size={23} fill="currentColor"/>}</button>
+        <button className="icon-button" onClick={playPause} aria-label={shownPlaying?'Пауза':'Воспроизвести'}>{busy?<OrnamentLoader size={25}/>:shownPlaying?<Pause size={23} fill="currentColor"/>:<Play size={23} fill="currentColor"/>}</button>
         <button className="icon-button" onClick={()=>step(1)} aria-label="Следующий"><SkipForward size={23} fill="currentColor"/></button>
       </div>}
       <nav className="navigation" aria-label="Основные экраны">
@@ -1057,6 +1144,32 @@ function App() {
           <button key={label} className={screen===i?'active':''} onClick={()=>navigate(i as Screen)} aria-current={screen===i?'page':undefined}><Icon size={23} strokeWidth={screen===i?2:1.7}/><span>{label}</span></button>)}
       </nav>
     </div>
+    {catalogConfig&&<div className="modal-backdrop" onClick={()=>{if(!appleConnecting)setCatalogConfig(null)}}>
+      <section className="track-menu source-config-dialog" role="dialog" aria-modal="true" aria-label="Настройки подключений" onClick={e=>e.stopPropagation()}>
+        <div className="menu-heading"><strong>Подключения <small className="release-number">· {APP_VERSION}</small></strong><button className="icon-button" onClick={()=>setCatalogConfig(null)} disabled={appleConnecting} aria-label="Закрыть"><X size={21}/></button></div>
+        <div className="chips source-config-tabs">{(['Jamendo','YouTube','Apple Music'] as const).map(name=><button type="button" key={name} className={catalogConfig===name?'active':''} onClick={()=>setCatalogConfig(name)} disabled={appleConnecting}>{name}</button>)}</div>
+        {catalogConfig==='connections'&&<p className="hint">Выбери сервис для настройки доступа. Выключение источника не удаляет его ключ или сохранённую музыку.</p>}
+        {catalogConfig==='Jamendo'&&<form className="catalog-config" onSubmit={e=>{e.preventDefault();saveJamendo()}}>
+          <p className="hint">Нужен собственный Client ID. <a href="https://developer.jamendo.com/" target="_blank" rel="noopener noreferrer">Получить в Jamendo</a>. Сохраняется в этом браузере.</p>
+          <input aria-label="Client ID Jamendo" placeholder="Client ID" value={jamendoDraft} onChange={e=>setJamendoDraft(e.target.value)} autoComplete="off" spellCheck={false}/>
+          <button className="import-button" type="submit">Сохранить настройку</button>
+          {jamendoId&&<button className="text-button" type="button" onClick={()=>setJamendoDraft('')}>Очистить Client ID</button>}
+        </form>}
+        {catalogConfig==='YouTube'&&<form className="catalog-config" onSubmit={e=>{e.preventDefault();saveYoutubeKey()}}>
+          <p className="hint">Нужен ключ YouTube Data API v3 из <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud</a>. Ограничь ключ этим API и разрешёнными адресами сайта. Ключ хранится в браузере; он не является секретом серверного приложения.</p>
+          <p className="hint">Поиск запускается после Enter или лупы, чтобы не тратить квоту при вводе. Видео — в официальном видимом плеере. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">Условия YouTube</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Политика Google</a>.</p>
+          <input type="password" aria-label="YouTube API key" placeholder="YouTube API key" value={youtubeDraft} onChange={e=>setYoutubeDraft(e.target.value)} autoComplete="off" spellCheck={false}/>
+          <button className="import-button" type="submit">Сохранить ключ</button>
+          {youtubeKey&&<button className="text-button" type="button" onClick={()=>setYoutubeDraft('')}>Очистить ключ</button>}
+        </form>}
+        {catalogConfig==='Apple Music'&&<div className="catalog-config">
+          <p className="hint">Поиск работает без токена. Для полного прослушивания своими кнопками нужен подписанный <a href="https://developer.apple.com/musickit/" target="_blank" rel="noopener noreferrer">MusicKit Developer Token</a> (не закрытый ключ) и активная подписка.</p>
+          <input type="password" aria-label="MusicKit Developer Token" placeholder="Developer Token" value={appleDraft} onChange={e=>setAppleDraft(e.target.value)} autoComplete="off" spellCheck={false}/>
+          <button className="import-button" onClick={()=>void connectApple()} disabled={appleConnecting}>Подключить MusicKit</button>
+          {appleToken&&<button className="text-button" onClick={()=>void authorizeApple()} disabled={appleConnecting}>Войти в Apple Music</button>}
+        </div>}
+      </section>
+    </div>}
     {adding && <div className="modal-backdrop" onClick={()=>setAdding(false)}>
       <section className="track-menu add-music-dialog" role="dialog" aria-modal="true" aria-label="Добавить музыку" onClick={e=>e.stopPropagation()}>
         <div className="menu-heading"><strong>Добавить музыку</strong><button className="icon-button" onClick={()=>setAdding(false)} aria-label="Закрыть"><X size={21}/></button></div>
@@ -1082,7 +1195,7 @@ function App() {
     {menu && <div className="modal-backdrop" onClick={()=>setMenu(null)}>
       <section className="track-menu" role="dialog" aria-label="Действия с треком" aria-modal="true" onClick={event=>event.stopPropagation()}>
         <div className="menu-heading"><Cover track={menu}/><div><strong>{menu.title}</strong><small>{menu.artist}</small></div><button className="icon-button" onClick={()=>setMenu(null)} aria-label="Закрыть"><X size={21}/></button></div>
-        <button onClick={()=>{if(menu.online&&needsWidget(menu.online)){selectOnline(menu.online);setMenu(null);return}if (menu.id !== current.id || previewRef.current) chooseTrack(menu);navigate(1)}}><Play size={20}/> Открыть проигрыватель</button>
+        <button onClick={()=>{if(menu.online&&needsWidget(menu.online)){selectOnline(menu.online);setMenu(null);return}if (menu.id !== current.id) chooseTrack(menu);navigate(1)}}><Play size={20}/> Открыть проигрыватель</button>
         {(menu.url||menu.online)&&<button onClick={()=>openPlaylist(menu)}><ListPlus size={20}/> Добавить в плейлист</button>}
         <button onClick={()=>{like(menu);setMenu(null)}}><Heart size={20}/>{isLiked(menu)?'Убрать из избранного':'В избранное'}</button>
         <button onClick={()=>{if(menu.online&&downloadableCandidate(menu.online)){void downloadTrack(menu.online);setMenu(null);return}toast(menu.online?'Онлайн-трек: доступен только через подключённый сервис.':menu.url?(menu.stored?'Файл сохранён в памяти этого браузера.':'Файл доступен только в этой сессии.'):'Скачивание появится после подключения разрешённых источников.');setMenu(null)}}><Download size={20}/> Автономное прослушивание</button>

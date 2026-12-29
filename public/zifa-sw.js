@@ -39,7 +39,7 @@ self.addEventListener('fetch',event=>{
     event.respondWith((async()=>{
       if(url.pathname!==scope.pathname&&url.pathname!==scope.pathname+'index.html')return fetch(request)
       try{
-        const r=await fetch(request)
+        const r=await fetch(request,{cache:'no-cache'})
         if(r.ok){const cache=await caches.open(CACHE);try{await saveShell(r,cache)}catch{/* keep last good shell */}return r}
         return (await caches.match(shell,{cacheName:CACHE,ignoreVary:true}))||r
       }catch{return (await caches.match(shell,{cacheName:CACHE,ignoreVary:true}))||Response.error()}

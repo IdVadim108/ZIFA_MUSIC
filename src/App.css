@@ -198,3 +198,92 @@
 .playlist-dialog { max-height:80dvh; overflow:auto; }
 .online-row .online-more { flex:none; }
 @media(max-width:400px) { .online-row .icon-button.tiny { width:26px; min-width:26px; } .online-row .track-time { font-size:9px; } .online-row .cover { width:39px;height:39px; } }
+
+/* 1.0.2: approved ornament animation only during actual activity. */
+.ornament-loader { position:relative; display:inline-grid; place-items:center; flex-shrink:0; vertical-align:middle; isolation:isolate; }
+.ornament-loader canvas { display:block; position:relative; width:100%; height:100%; z-index:1; }
+.ornament-halo { position:absolute; inset:-18%; border-radius:50%; pointer-events:none; background:radial-gradient(circle,#b9cdb6 0%,#dae5d3 36%,transparent 73%); opacity:.43; }
+.ornament-loader.inverse .ornament-halo { background:radial-gradient(circle,#71917a 0%,#54765f 29%,transparent 77%); }
+.loading-hint,.import-status { display:flex; align-items:center; gap:7px; }
+.search-history { max-height:min(36dvh,340px); overflow:auto; overscroll-behavior:contain; }
+
+/* 1.0.3: source preferences, separate from the temporary results filter. */
+.search-submit { display:grid; place-items:center; width:24px; height:36px; flex-shrink:0; color:inherit; }
+.source-settings { border-top:1px solid var(--line); padding:12px 0 4px; }
+.source-settings .search-group-title { margin-bottom:5px; }
+.source-config-button { color:var(--accent); }
+.source-choices { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.source-choice { display:inline-flex; align-items:center; gap:6px; min-height:35px; padding:7px 11px; border-radius:20px; border:1px solid #e1e5dc; color:#778078; background:#f1f1ec; font-size:11px; white-space:nowrap; }
+.source-choice.enabled { background:#dce8db; border-color:#b8cbb6; color:#34553e; font-weight:650; }
+.source-choice:not(.enabled) svg,.source-choice:not(.enabled) .yt-icon { opacity:.62; filter:grayscale(1); }
+.source-choice:active { transform:scale(.97); }
+.source-settings-hint { margin-top:8px; margin-bottom:0; }
+.source-config-dialog .source-config-tabs { margin:8px 0 12px; flex-wrap:wrap; }
+.source-config-dialog .source-config-tabs button { min-height:32px; padding:6px 11px; }
+.source-config-dialog .catalog-config { margin-top:0; }
+.source-config-dialog .catalog-config .import-button { margin-top:6px; }
+.source-config-dialog .catalog-config .hint { margin-bottom:3px; }
+.source-config-dialog { max-height:calc(100dvh - 24px); overflow-y:auto; }
+.source-config-dialog .menu-heading { justify-content:space-between; }
+
+/* 1.0.4: suggestions overlay the existing search results, never resize the home. */
+.search-wrap { position:relative; z-index:3; }
+.search-suggestions { position:absolute; z-index:10; left:0; right:0; top:calc(100% + 3px); margin:0; padding:5px 9px; background:#f7f7f2; border:1px solid #e0e5dc; border-radius:12px; box-shadow:0 9px 20px #25351c17; max-height:min(38dvh,295px); overflow:auto; overscroll-behavior:contain; }
+.suggestion-head { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 3px 3px; color:#6b796d; font-size:10px; }
+.suggestion-head .text-button { font-size:10px; }
+.search-suggestions .history-item { min-height:25px; padding:3px 5px; gap:7px; font-size:12px; border-radius:6px; line-height:18px; }
+.search-suggestions .history-item:hover,.search-suggestions .history-item.selected { background:#e2e9df; }
+.search-suggestions .history-item span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* Separate name toggles and external links, with no navigation on the toggle. */
+.source-pill { display:inline-flex; align-items:center; border:1px solid #e1e5dc; background:#f1f1ec; border-radius:20px; color:#788079; max-width:100%; overflow:hidden; }
+.source-pill.enabled { background:#dce8db; border-color:#b8cbb6; color:#34553e; }
+.source-pill .source-choice { border:0; border-radius:0; background:transparent; padding:6px 8px 6px 10px; min-height:33px; }
+.source-pill .source-choice:active { transform:none; background:#70857315; }
+.source-website-link { flex-shrink:0; display:grid; place-items:center; min-width:25px; height:29px; border-left:1px solid #b2bcb04d; color:inherit; text-decoration:none; }
+.source-website-link:hover { background:#73846c14; }
+.source-website-link.unavailable { opacity:.35; pointer-events:none; }
+/* Compact feed shelves reuse the existing track list, favorites and real player. */
+.discovery-directory { border-top:1px solid var(--line); margin-top:16px; padding-top:10px; }
+.discovery-directory-title { margin:12px 0 5px; font-size:16px; font-weight:700; letter-spacing:-.25px; }
+.discovery-shelf { margin:0 0 12px; padding-bottom:7px; border-bottom:1px solid var(--line); }
+.discovery-shelf.waiting { min-height:178px; }
+.discovery-shelf-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:32px; }
+.discovery-shelf-head h3 { font-size:13px; font-weight:650; color:var(--accent); margin:0; }
+.discovery-shelf-head .icon-button { height:30px; }
+.discovery-more { margin:7px 0 3px; font-size:11px; }
+
+/* 1.0.5: compact vertical history and vertical-only, independent discovery columns. */
+.search-suggestions { padding:2px 7px; max-height:min(35dvh,192px); }
+.suggestion-head { padding:1px 3px; min-height:16px; line-height:13px; }
+.search-suggestions .history-item { min-height:17px; padding:0 4px; gap:6px; font-size:12px; line-height:16px; }
+@media(pointer:coarse) {
+  .search-suggestions .history-item { min-height:26px; padding:4px; }
+  .search-suggestions { max-height:min(35dvh,192px); }
+}
+.mood-rail,.track-list { overflow-x:hidden; overscroll-behavior-x:none; touch-action:pan-y; }
+.mood-rail { min-width:0; }
+.mood-button { width:100%; min-width:0; }
+.mood-button span { white-space:normal; overflow-wrap:anywhere; text-align:center; }
+.rail-divider { flex:none; border-top:1px solid var(--line); margin:4px 2px; }
+.discovery-open { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-align:left; color:var(--accent); }
+.personal-heading .discovery-open { flex:1; min-width:0; font-size:13px; color:var(--text); }
+.discovery-open:hover { color:#34543e; }
+.discovery-detail-heading { min-height:38px; }
+.discovery-detail-heading h1 { flex:1; min-width:0; }
+.discovery-back { flex-shrink:0; }
+.discovery-sentinel { padding:12px 0 16px; min-height:45px; }
+.discovery-load-more { width:100%; justify-content:center; font-size:12px; min-height:30px; }
+.discovery-loading { min-height:40px; }
+.artist-search { max-width:100%; text-align:left; color:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; display:block; }
+.artist-search:hover { text-decoration:underline; color:var(--accent); }
+.source-settings-tools { display:flex; align-items:center; gap:4px; }
+.release-number { font-size:10px; color:var(--muted); font-weight:400; }
+.source-pill:not(.enabled) .source-choice { color:#848b81; }
+.source-website-link { min-width:23px; }
+.source-website-link:focus-visible { outline-offset:-2px; }
+/* Keep native controls together and move them toward the lower edge on taller screens. */
+.player { display:flex; flex-direction:column; }
+.player-content.native-player { display:flex; flex-direction:column; flex:1; width:100%; margin:0 auto; }
+.native-player>.cover { flex-shrink:0; align-self:center; }
+.player-controls-area { margin-top:auto; padding-top:12px; }
+.player-controls-area .play-controls { margin-bottom:clamp(8px,2.6dvh,28px); }

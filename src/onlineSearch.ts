@@ -20,6 +20,7 @@ export interface OnlineTrack {
   streamUrl?: string
   isrc?: string
   metadataAt?: number
+  savedAt?: number
   userTitle?: boolean
   youtubeEmbedAllowed?: boolean
   genre?: string
@@ -108,11 +109,12 @@ async function audiusQuery(query: string, signal: AbortSignal, filters?:{mood?:s
 export async function browseAudiusMood(mood:string,genre:string,offset:number,signal:AbortSignal):Promise<OnlineTrack[]>{
   return audiusQuery('',signal,{mood,genre,offset})
 }
-export async function searchAudius(query: string, signal: AbortSignal): Promise<OnlineTrack[]> {
+export async function searchAudius(query: string, signal: AbortSignal, offset=0): Promise<OnlineTrack[]> {
   const term = translations[query.toLocaleLowerCase()] ?? query
-  const results = await audiusQuery(term, signal)
+  const filters=offset>0?{offset}:undefined
+  const results = await audiusQuery(term, signal,filters)
   const latin = transliterate(term)
-  if (!results.length && latin !== term.toLocaleLowerCase() && latin.trim()) return audiusQuery(latin, signal)
+  if (!results.length && latin !== term.toLocaleLowerCase() && latin.trim()) return audiusQuery(latin, signal,filters)
   return results
 }
 
@@ -160,7 +162,7 @@ export function sanitizeOnlineTracks(raw:unknown):OnlineTrack[] {
       if (!href) continue
       seen.add(item.id)
       result.push({ id:item.id, title:item.title, artist:item.artist, duration:Math.max(0,item.duration),
-        source:item.source, href, restricted:item.restricted===true, downloadable:item.downloadable===true,
+        source:item.source, href, savedAt:typeof item.savedAt==='number'&&Number.isFinite(item.savedAt)?item.savedAt:undefined, restricted:item.restricted===true, downloadable:item.downloadable===true,
         genre:typeof item.genre==='string'?item.genre:undefined,moodTag:typeof item.moodTag==='string'?item.moodTag:undefined,tags:Array.isArray(item.tags)?item.tags.filter((x:unknown)=>typeof x==='string').slice(0,20):undefined,
         license: typeof item.license==='string'?item.license:undefined, isrc:typeof item.isrc==='string'?item.isrc:undefined,
         youtubeEmbedAllowed:item.youtubeEmbedAllowed===true, metadataAt:typeof item.metadataAt==='number'?item.metadataAt:undefined,userTitle:item.userTitle===true,
