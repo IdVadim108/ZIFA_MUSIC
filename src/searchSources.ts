@@ -2,13 +2,13 @@
 // music library, provider credentials and playback state.
 import type {SearchSource} from './onlineSearch'
 
-export const SEARCH_CATALOGS:readonly SearchSource[]=['Audius','Jamendo','Apple Music','YouTube','Openverse']
+export const SEARCH_CATALOGS:readonly SearchSource[]=['Audius','Jamendo','YouTube','Openverse']
 const KEY='zifa.v1.searchSources'
 export const catalogCredential=(source:SearchSource, jamendoId:string, youtubeKey:string)=>
   source==='Jamendo'?!!jamendoId:source==='YouTube'?!!youtubeKey:true
 
 export function readSearchSources():SearchSource[]{
-  const defaults:SearchSource[]=['Audius','Apple Music','Openverse']
+  const defaults:SearchSource[]=['Audius','Openverse']
   try {
     if(localStorage.getItem('zifa.jamendo.clientId'))defaults.push('Jamendo')
     if(localStorage.getItem('zifa.youtube.apiKey'))defaults.push('YouTube')
@@ -52,7 +52,6 @@ export function writeWebSearchSites(names:WebSearchSite[]):boolean{
 const CATALOG_WEBSITES:Record<SearchSource,string>={
   Audius:'https://audius.co/',
   Jamendo:'https://www.jamendo.com/search?q=',
-  'Apple Music':'https://music.apple.com/kz/search?term=',
   YouTube:'https://www.youtube.com/results?search_query=',
   Openverse:'https://openverse.org/search/audio?q=',
 }

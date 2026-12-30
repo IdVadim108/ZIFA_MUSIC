@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { searchApple, searchAudius, searchJamendo, searchYouTube, searchOpenverse } from './onlineSearch'
+import { searchAudius, searchJamendo, searchYouTube, searchOpenverse } from './onlineSearch'
 import type { SearchSource, OnlineTrack } from './onlineSearch'
 
 type SearchState = { query: string; status: 'idle' | 'loading' | 'ready' | 'error'; tracks: OnlineTrack[]; error?: string }
@@ -23,7 +23,7 @@ export function useCatalogSearch(source: SearchSource, query: string, enabled: b
     const controller = new AbortController()
     let timeout: number | undefined
     setState({ query, status: 'loading', tracks: [] })
-    const fn = source === 'Audius' ? searchAudius : source === 'Jamendo' ? (q:string,signal:AbortSignal)=>searchJamendo(q,signal,clientId) : source==='YouTube' ? (q:string,signal:AbortSignal)=>searchYouTube(q,signal,clientId) : source==='Openverse' ? searchOpenverse : searchApple
+    const fn = source === 'Audius' ? searchAudius : source === 'Jamendo' ? (q:string,signal:AbortSignal)=>searchJamendo(q,signal,clientId) : source==='YouTube' ? (q:string,signal:AbortSignal)=>searchYouTube(q,signal,clientId) : searchOpenverse
     const timer = window.setTimeout(() => {
       timeout = window.setTimeout(() => controller.abort(), 15000)
       void fn(query, controller.signal).then(tracks => {

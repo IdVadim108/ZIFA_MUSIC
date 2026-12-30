@@ -29,7 +29,7 @@ export function useEdgeBounce(root:RefObject<HTMLElement|null>){
     const start=(e:TouchEvent)=>{
       reset()
       if(e.touches.length!==1||!(e.target instanceof Element)||e.target.closest('input,textarea,select,.search-wrap'))return
-      const node=e.target.closest<HTMLElement>('.mood-rail,.track-list,.search-results,.screen-2')
+      const node=e.target.closest<HTMLElement>('.track-list,.search-results,.screen-2')
       if(!node||node.scrollHeight<=node.clientHeight+2||matchMedia('(prefers-reduced-motion: reduce)').matches)return
       target=node;x=e.touches[0].clientX;y=e.touches[0].clientY
       edge=node.scrollTop<=1?1:node.scrollTop+node.clientHeight>=node.scrollHeight-2?-1:0

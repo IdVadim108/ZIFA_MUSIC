@@ -1,6 +1,6 @@
 /** Public track metadata and official website links. No audio is downloaded. */
-export type SearchSource = 'Audius' | 'Apple Music' | 'Jamendo' | 'YouTube' | 'Openverse'
-export type OnlineSource = SearchSource | 'Spotify' | 'SoundCloud' | 'Deezer' | 'Bandcamp' | 'Free Music Archive'
+export type SearchSource = 'Audius' | 'Jamendo' | 'YouTube' | 'Openverse'
+export type OnlineSource = SearchSource | 'Apple Music' | 'Spotify' | 'SoundCloud' | 'Deezer' | 'Bandcamp' | 'Free Music Archive'
 const hosts: Record<OnlineSource, string[]> = {
   Audius:['audius.co','www.audius.co'], 'Apple Music':['music.apple.com','itunes.apple.com'],
   Jamendo:['www.jamendo.com','jamendo.com'], Spotify:['open.spotify.com'],
@@ -118,36 +118,6 @@ export async function searchAudius(query: string, signal: AbortSignal, offset=0)
   return results
 }
 
-export async function searchApple(query: string, signal: AbortSignal): Promise<OnlineTrack[]> {
-  const endpoint = new URL('https://itunes.apple.com/search')
-  endpoint.searchParams.set('term', translations[query.toLocaleLowerCase()] ?? query)
-  endpoint.searchParams.set('country', 'KZ')
-  endpoint.searchParams.set('media', 'music')
-  endpoint.searchParams.set('entity', 'song')
-  endpoint.searchParams.set('limit', '25')
-  const payload = await readResponse(endpoint, signal)
-  if (!payload || typeof payload !== 'object' || !('results' in payload) || !Array.isArray(payload.results)) {
-    throw new Error('Apple вернул неожиданный ответ.')
-  }
-  const result: OnlineTrack[] = []
-  const seen = new Set<number>()
-  for (const raw of payload.results) {
-    if (!raw || typeof raw !== 'object' || raw.kind !== 'song' || typeof raw.trackId !== 'number' ||
-      typeof raw.trackName !== 'string' || !raw.trackName.trim() || seen.has(raw.trackId)) continue
-    const href = officialLink(raw.trackViewUrl, 'Apple Music')
-    if (!href) continue
-    seen.add(raw.trackId)
-    result.push({
-      id: 'apple:' + raw.trackId, title: raw.trackName.trim(),
-      artist: typeof raw.artistName === 'string' && raw.artistName.trim() ? raw.artistName : 'Неизвестный исполнитель',
-      duration: typeof raw.trackTimeMillis === 'number' && Number.isFinite(raw.trackTimeMillis) ? Math.max(0, raw.trackTimeMillis / 1000) : 0,
-      // Apple promotional images and audio previews are not used.
-      href, source: 'Apple Music',genre:typeof raw.primaryGenreName==='string'?raw.primaryGenreName:undefined,
-    })
-  }
-  return result
-}
-
 const BOOKMARK_KEY = 'zifa.v1.onlineFavorites'
 export function sanitizeOnlineTracks(raw:unknown):OnlineTrack[] {
   try {
@@ -196,13 +166,6 @@ export function getEmbed(track: OnlineTrack): {url:string; height:number} | null
     const id = track.id.startsWith('audius:') ? track.id.slice(7) : ''
     if (/^[a-zA-Z0-9]+$/.test(id)) return {url:'https://audius.co/embed/track/'+id+'?flavor=compact',height:150}
   }
-  if (track.source==='Apple Music') {
-    const i=url.searchParams.get('i')
-    if (path.length===4 && /^[a-z]{2}$/i.test(path[0]) && path[1]==='album' && /^\d+$/.test(path[3]) && i && /^\d+$/.test(i))
-      return {url:'https://embed.music.apple.com'+url.pathname+'?i='+i,height:175}
-    if (path.length===4 && /^[a-z]{2}$/i.test(path[0]) && path[1]==='song' && /^\d+$/.test(path[3]))
-      return {url:'https://embed.music.apple.com'+url.pathname,height:175}
-  }
   if (track.source==='Spotify' && path.length===2 && path[0]==='track' && /^[A-Za-z0-9]+$/.test(path[1]))
     return {url:'https://open.spotify.com/embed/track/'+path[1],height:152}
   if (track.source==='Deezer' && /^\d+$/.test(path.at(-1)||'') && path.at(-2)==='track')
@@ -219,7 +182,7 @@ export function trackFromLink(value:string,title:string,artist:string): OnlineTr
     if(u.protocol!=='https:' || u.username || u.password || u.port) return null
     const path=u.pathname.split('/').filter(Boolean)
     const source=(Object.keys(hosts) as OnlineSource[]).find(s=>hostMatches(s,u.hostname))
-    if(!source) return null
+    if(!source || source==='Apple Music') return null
     let id='',href=''
     if(source==='YouTube'){
       const video=u.hostname==='youtu.be'?path[0]:path[0]==='watch'?u.searchParams.get('v'):path[0]==='shorts'?path[1]:null
@@ -236,9 +199,6 @@ export function trackFromLink(value:string,title:string,artist:string): OnlineTr
       id='deezer:'+path.at(-1); href='https://www.deezer.com/track/'+path.at(-1)
     } else if(source==='SoundCloud' && path.length===2 && path.every(x=>/^[a-zA-Z0-9_-]+$/.test(x)) && !['search','discover','you','sets','charts','stream','tags','stations'].includes(path[0])) {
       id='soundcloud:'+path.join('/'); href='https://soundcloud.com/'+path.join('/')
-    } else if(source==='Apple Music') {
-      const song=u.searchParams.get('i') || (path[1]==='song'?path.at(-1):'')
-      if(song && /^\d+$/.test(song)) { id='apple:'+song; href='https://music.apple.com'+u.pathname+(path[1]==='album'?'?i='+song:'') }
     } else if(source==='Jamendo' && path[0]==='track' && /^\d+$/.test(path[1]||'')) {
       id='jamendo:'+path[1]; href='https://www.jamendo.com/'+path.join('/')
     } else if(source==='Audius' && path.length===2) {
@@ -246,7 +206,6 @@ export function trackFromLink(value:string,title:string,artist:string): OnlineTr
     }
     if(!id || !href) return null
     const track={id,title:title.trim(),artist:artist.trim()||'Неизвестный исполнитель',duration:0,href,source,userTitle:true}
-    if(source==='Apple Music' && !(path.length===4 && /^[a-z]{2}$/i.test(path[0]) && /^\d+$/.test(path[3]) && (path[1]==='song' || path[1]==='album'))) return null
     return track
   } catch { return null }
 }

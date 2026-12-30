@@ -11,14 +11,13 @@ export function sameRecording(a:Identity,b:Identity):boolean{
 }
 function priority(t:OnlineTrack){
   if(onlineBackend(t)==='audio')return t.downloadable?0:1
-  if(t.source==='Apple Music')return 3
   return 4
 }
 export function findDuplicates(tracks:OnlineTrack[]):{best:OnlineTrack;alternatives:OnlineTrack[]}[]{
   const groups:OnlineTrack[][]=[]
   for(const t of tracks){
     // Provider-branded YouTube/Openverse data remains separate from recording matching.
-    if(!['Jamendo','Audius','Apple Music'].includes(t.source))continue
+    if(!['Jamendo','Audius'].includes(t.source))continue
     const g=groups.find(xs=>xs.every(x=>sameRecording(x,t))&&!xs.some(x=>x.source===t.source))
     if(g)g.push(t);else groups.push([t])
   }

@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {browseAudiusMood,searchAudius,searchApple,searchJamendo} from './onlineSearch'
+import {browseAudiusMood,searchAudius,searchJamendo} from './onlineSearch'
 import type {OnlineTrack,SearchSource} from './onlineSearch'
 import type {Listen,TasteTrack} from './userPreferences'
 import {clean} from './userPreferences'
@@ -60,8 +60,8 @@ function diversify(lists:OnlineTrack[][],artists:string[],genres:string[],seed:n
     if(seen.has(track.id)||result.some(t=>sameRecording(t,track))||(perArtist.get(artist)||0)>=cap)return
     seen.add(track.id);perArtist.set(artist,(perArtist.get(artist)||0)+1);result.push(track)
   }
-  // Two direct-source lanes, one Apple lane where available.
-  for(let i=0;i<25&&result.length<12;i++){for(const lane of [0,1,0,2]){const track=rotated[lane]?.shift();if(track&&result.length<12)add(track,2)}}
+  // Interleave the available direct sources.
+  for(let i=0;i<25&&result.length<12;i++){for(const lane of [0,1,0]){const track=rotated[lane]?.shift();if(track&&result.length<12)add(track,2)}}
   // If catalog is small, allow more tracks by the same artist.
   if(result.length<6)for(const t of sorted.flat())if(result.length<12)add(t,4)
   return result
@@ -71,7 +71,9 @@ export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],ge
   const [stateKey,setStateKey]=useState('')
   const artistKey=artists.join('|'),genreKey=genres.join('|'),excludedKey=excludedIds.slice().sort().join('|')
   const sourceKey=catalogs.join('|')
-  const seed=Math.floor(Date.now()/86400000)+refresh
+  // Midnight, a clock tick and ordinary rerenders cannot reorder a visible feed.
+  const [sessionSeed]=useState(()=>Math.floor(Date.now()/86400000))
+  const seed=sessionSeed+refresh
   const key=[mood,genre||'',artistKey,genreKey,jamendoId,seed,page,excludedKey,sourceKey].join('::')
   useEffect(()=>{
     if(!enabled){setState({status:'idle',tracks:[]});setStateKey('');return}
@@ -87,7 +89,6 @@ export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],ge
     const genreDef=discoveryGenres.find(item=>item.id===genre)
     const variants=genreDef?[...genreDef.queries]:theme?theme.queries:[...new Set([...g,...a,'indie','acoustic','electronic','jazz'])]
     const variant=variants[(genreDef||theme?seed:refresh)%variants.length]
-    const appleVariant=variants[((genreDef||theme?seed:refresh)+page)%variants.length]
     const preferred=theme?theme.genres.find(v=>g.some(x=>clean(x)===clean(v)))||'':''
     const moodTag=theme?theme.moods[seed%theme.moods.length]:''
     const offset=page*25+(refresh%3)*10
@@ -109,7 +110,7 @@ export function useRecommendations(mood:Mood,enabled:boolean,artists:string[],ge
       return searchAudius(variant,signal,offset)
     }
     const sources=sourceKey.split('|')
-    const jobs=[sources.includes('Audius')?aud():Promise.resolve([]),sources.includes('Jamendo')&&jamendoId?searchJamendo(variant,signal,jamendoId,offset):Promise.resolve([]),sources.includes('Apple Music')?searchApple(appleVariant,signal):Promise.resolve([])]
+    const jobs=[sources.includes('Audius')?aud():Promise.resolve([]),sources.includes('Jamendo')&&jamendoId?searchJamendo(variant,signal,jamendoId,offset):Promise.resolve([])]
     void Promise.allSettled(jobs).then(results=>{
       if(cancelled)return
       const excluded=new Set(excludedKey.split('|'))
