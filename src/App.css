@@ -287,3 +287,71 @@
 .native-player>.cover { flex-shrink:0; align-self:center; }
 .player-controls-area { margin-top:auto; padding-top:12px; }
 .player-controls-area .play-controls { margin-bottom:clamp(8px,2.6dvh,28px); }
+
+/* 1.0.6: iPhone-safe layout. Real scrolling is confined to the two lists or library. */
+.app-shell { max-height:100dvh; min-width:0; overscroll-behavior:none; }
+.screen,.home-layout,.track-list,.mood-rail,.search-results,.library-screen { min-width:0; max-width:100%; overscroll-behavior:none; }
+.track-list,.mood-rail,.search-results,.screen-2 { transform:translateY(var(--edge-offset,0px)); transition:transform 135ms ease-out; }
+.screen-2 { overflow-x:hidden; }
+.library-screen,.playlist-section,.playlist-entry { width:100%; min-width:0; max-width:100%; }
+.playlist-section { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+.playlist-section>.import-button { width:100%; max-width:100%; min-width:0; white-space:normal; margin-bottom:5px; text-align:center; }
+.playlist-header .back-link strong { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.playlist-entry .track-row,.playlist-entry .online-row { min-height:66px; width:100%; }
+.playlist-entry .track-info,.track-main,.online-track-info { min-width:0; }
+.library-chips { gap:5px; flex-wrap:wrap; }
+.library-chips button { font-size:12px; padding:8px 10px; }
+.mini-title { flex:1; min-width:0; }
+.mini-player>.icon-button { width:34px; min-width:34px; flex-shrink:0; }
+.mini-player>.mini-heart { width:34px; }
+.mini-title>.cover { flex-shrink:0; }
+.mini-title>span { flex:1; min-width:0; overflow:hidden; }
+.mini-title .marquee { width:100%; }
+.song-heading>div { flex:1; min-width:0; overflow:hidden; }
+.song-heading h1 { font-size:clamp(22px,6vw,27px); line-height:1.21; min-width:0; }
+.song-heading p { line-height:1.2; min-width:0; }
+.marquee { display:block; position:relative; overflow:hidden; min-width:0; max-width:100%; white-space:nowrap; }
+.marquee-static { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.marquee-motion { position:absolute; left:0; top:0; width:max-content; max-width:none; white-space:nowrap; visibility:hidden; }
+.marquee.overflows .marquee-static { animation:marquee-hide .01s 5s forwards; }
+.marquee.overflows .marquee-motion { animation:marquee-slide var(--marquee-duration,12s) linear 5s infinite; }
+@keyframes marquee-hide { to { visibility:hidden; } }
+@keyframes marquee-slide { 0% { visibility:visible; transform:translateX(0); } 45%,60% { visibility:visible; transform:translateX(calc(-1 * var(--marquee-distance))); } 95%,100% { visibility:visible; transform:translateX(0); } }
+@media(prefers-reduced-motion:reduce){ .marquee.overflows .marquee-static,.marquee.overflows .marquee-motion { animation:none; } }
+.screen-1:has(.native-player) { overflow:hidden; }
+.player:has(.native-player) { height:100%; min-height:0; padding-bottom:10px; }
+.player>.topbar { flex-shrink:0; margin-bottom:6px; min-height:42px; }
+.player-content.native-player { min-height:0; flex:1; }
+.native-player>.cover { width:min(100%,38dvh, max(100px,calc(100dvh - 365px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))); max-width:100%; margin:6px auto 17px; }
+.native-player>.song-heading,.native-player>.track-origin { flex-shrink:0; }
+.native-player .track-origin { margin:9px 0; }
+.native-player .player-controls-area { flex-shrink:0; padding-top:5px; }
+.player-controls-area .play-controls { margin-top:16px; margin-bottom:clamp(4px,1.5dvh,18px); }
+.native-player>.import-button { margin-top:5px; padding:7px 8px; flex-shrink:0; }
+@media(max-height:650px) {
+  .native-player>.cover { width:min(100%,28dvh,max(56px,calc(100dvh - 395px))); margin:3px auto 8px; }
+  .player-controls-area .play-controls { margin-top:7px; margin-bottom:3px; }
+  .play-large { width:54px;height:54px; }
+  .native-player .track-origin { margin:5px 0; }
+}
+.notice-stack { position:absolute; left:14px; right:14px; bottom:calc(100% + 5px); display:flex; flex-direction:column; align-items:stretch; gap:5px; pointer-events:none; max-height:40dvh; overflow:auto; }
+.notice-stack>.notice,.notice-stack>.easter-notice { position:relative; inset:auto; pointer-events:auto; flex:none; }
+.notice-stack .easter-notice { animation:kind-appear .3s ease both; }
+@keyframes kind-appear { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:none} }
+.undo-notice { overflow:hidden; padding-bottom:14px; }
+.undo-notice>span { flex:1; min-width:0; }
+.undo-line { position:absolute; bottom:0; left:0; right:0; height:3px; background:#789b7e; transform-origin:left; animation:undo-countdown 6s linear forwards; }
+@keyframes undo-countdown { to{transform:scaleX(0)} }
+.launch-screen,.new-year-screen { position:absolute; inset:0; z-index:20; background:#f7f6f2; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:30px; text-align:center; }
+.launch-screen { pointer-events:none; animation:launch-exit 2.25s linear both; }
+.launch-screen .ornament-loader { margin-bottom:25px; }
+.launch-screen .wordmark { color:#385841; letter-spacing:.12em; }
+@keyframes launch-exit { 0%,85%{opacity:1}100%{opacity:0} }
+.new-year-screen { gap:20px; background:radial-gradient(ellipse at center,#e1ebdf,#f7f6f2 75%); }
+.new-year-screen h1 { color:#385841; font-size:28px; line-height:1.22; }
+.new-year-screen p { color:#526c56; line-height:1.55; font-size:16px; max-width:300px; }
+.new-year-screen .import-button { width:min(240px,100%); margin-top:15px; background:#e7ede3; }
+@media(prefers-reduced-motion:reduce){.launch-screen,.notice-stack .easter-notice,.undo-line{animation:none}}
+.notice-stack>.import-status { position:relative; inset:auto; pointer-events:auto; flex:none; }
+/* Greetings and undo stay clear of the main player's transport controls. */
+.screen-1+.bottom .notice-stack { bottom:calc(100% + 158px); }

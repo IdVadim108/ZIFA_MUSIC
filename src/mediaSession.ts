@@ -10,15 +10,19 @@ export function useMediaSession(options:Options){
     const media=navigator.mediaSession
     const bind=(action:MediaSessionAction,handler:MediaSessionActionHandler|null)=>{try{media.setActionHandler(action,handler)}catch{/* unsupported in this browser */}}
     const actions:MediaSessionAction[]=['play','pause','stop','nexttrack','previoustrack','seekto','seekforward','seekbackward']
+    const register=()=>{
     bind('play',()=>latest.current.actions.play())
     bind('pause',()=>latest.current.actions.pause())
     bind('stop',()=>latest.current.actions.stop())
     bind('nexttrack',()=>latest.current.actions.next())
     bind('previoustrack',()=>latest.current.actions.previous())
     bind('seekto',e=>{if(Number.isFinite(e.seekTime))latest.current.actions.seek(e.seekTime!)})
-    bind('seekforward',e=>latest.current.actions.seek(Math.min(latest.current.duration,latest.current.position+(e.seekOffset||10))))
-    bind('seekbackward',e=>latest.current.actions.seek(Math.max(0,latest.current.position-(e.seekOffset||10))))
-    return()=>{actions.forEach(a=>bind(a,null));try{media.metadata=null;media.playbackState='none';media.setPositionState()}catch{/* unsupported */}}
+    bind('seekforward',null);bind('seekbackward',null)
+    }
+    register()
+    const onVisible=()=>{if(!document.hidden)register()}
+    document.addEventListener('visibilitychange',onVisible);window.addEventListener('pageshow',register)
+    return()=>{document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('pageshow',register);actions.forEach(a=>bind(a,null));try{media.metadata=null;media.playbackState='none';media.setPositionState()}catch{/* unsupported */}}
   },[active])
   useEffect(()=>{
     if(!active||!('mediaSession' in navigator)||typeof MediaMetadata==='undefined')return

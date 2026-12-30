@@ -39,7 +39,7 @@ function fold(shape:Shape,p:number):Shape{
     return [80+dx*cs-dy*sn,80+dx*sn+dy*cs]
   }))
 }
-export function OrnamentLoader({size=28,inverse=false}:{size?:number;inverse?:boolean}){
+export function OrnamentLoader({size=28,inverse=false,speed=1}:{size?:number;inverse?:boolean;speed?:number}){
   const canvas=useRef<HTMLCanvasElement>(null)
   const halo=useRef<HTMLSpanElement>(null)
   useEffect(()=>{
@@ -71,7 +71,7 @@ export function OrnamentLoader({size=28,inverse=false}:{size?:number;inverse?:bo
     let frame=0,started=0,last=-100
     const tick=(now:number)=>{
       if(!started)started=now
-      if(now-last>=32){draw(now-started);last=now}
+      if(now-last>=32){draw((now-started)*speed);last=now}
       frame=requestAnimationFrame(tick)
     }
     const refresh=()=>{
@@ -82,6 +82,6 @@ export function OrnamentLoader({size=28,inverse=false}:{size?:number;inverse?:bo
     media.addEventListener('change',refresh)
     document.addEventListener('visibilitychange',refresh)
     return()=>{cancelAnimationFrame(frame);media.removeEventListener('change',refresh);document.removeEventListener('visibilitychange',refresh)}
-  },[size,inverse])
+  },[size,inverse,speed])
   return <span className={'ornament-loader'+(inverse?' inverse':'')} style={{width:size,height:size}} aria-hidden="true"><span className="ornament-halo" ref={halo}/><canvas ref={canvas} width={size} height={size}/></span>
 }
