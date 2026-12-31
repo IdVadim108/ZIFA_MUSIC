@@ -36,13 +36,17 @@ export function DiscoveryShelf({label,mood='all',genre,catalogs,jamendoId,artist
   },[started])
   const state=useRecommendations(mood,started,artists,genres,jamendoId,0,excludedIds,catalogs,genre)
   const list=variedPreview(state.tracks,3)
+  // Keep the three visible preview rows first, then the remaining loaded tracks
+  // from the same category. No extra network requests or changes to the layout.
+  const ids=new Set(list.map(t=>t.id))
+  const queue=[...list,...state.tracks.filter(t=>!ids.has(t.id))]
   return <section ref={container} className={'discovery-shelf'+(!started||state.status==='loading'?' waiting':'')} aria-label={label}>
     <button type="button" className="discovery-shelf-head discovery-open" aria-label={'Открыть подборку '+label} onClick={onOpen}>
       <h3>{label}</h3><ChevronRight size={17}/>
     </button>
     {!started?null:state.status==='loading'?<div className="search-status" role="status"><OrnamentLoader size={19}/>Подбираем музыку…</div>:
       state.status==='error'?<p className="search-empty">Каталоги временно недоступны.</p>:
-      list.length?list.map(t=>renderTrack(t,list)):<p className="search-empty">Пока нет совпадений.</p>}
+      list.length?list.map(t=>renderTrack(t,queue)):<p className="search-empty">Пока нет совпадений.</p>}
   </section>
 }
 

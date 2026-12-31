@@ -35,12 +35,13 @@ import type {RepeatMode,QueueState} from './queueEngine'
 import {readPlaylists,savePlaylists,makePlaylist,entryFor} from './playlists'
 import type {Playlist,PlaylistEntry} from './playlists'
 import {useMediaSession} from './mediaSession'
-import {tryKindMessage,kindMessageExamples,claimNewYear,playKindSound} from './easterEggs'
+import {kindMessageExamples,claimNewYear,playKindSound} from './easterEggs'
+import {useKindMessages} from './useKindMessages'
 import {Marquee,useEdgeBounce} from './MobileUX'
 import {readPlayerMemory,savePlayerMemory} from './playerMemory'
 import type {SessionItem} from './playerMemory'
 
-const APP_VERSION='1.0.8'
+const APP_VERSION='1.0.9'
 
 type Track = {
   id: string; title: string; artist: string; album: string;
@@ -182,9 +183,7 @@ function App() {
   const [playlistId,setPlaylistId]=useState<string|null>(null)
   const [playlistDialog,setPlaylistDialog]=useState<{kind:'create'|'rename'|'add';id?:string;track?:Track}|null>(null)
   const [playlistDraft,setPlaylistDraft]=useState('')
-  const [easterMessage,setEasterMessage]=useState('')
   const [devEasterMessage,setDevEasterMessage]=useState('')
-  const easterTimer=useRef<number|undefined>(undefined)
   const [streamStatus,setStreamStatus]=useState('')
   const recovery=useRef({wanted:false,attempts:0,timer:undefined as number|undefined,resume:0})
   const retryRef=useRef<(delay?:number)=>void>(()=>{})
@@ -203,6 +202,8 @@ function App() {
   const persistPlayback=()=>{if(!active.current.id.startsWith('d'))savePlayerMemory(active.current,positionRef.current,queueRef.current?.order||[])}
   const [showLaunch,setShowLaunch]=useState(true)
   const [newYear,setNewYear]=useState(false)
+  const previewEaster=import.meta.env.DEV&&new URLSearchParams(location.search).get('preview-easter')==='1'
+  const kind=useKindMessages(audio,showLaunch||newYear||previewEaster)
   const previewNewYear=import.meta.env.DEV&&new URLSearchParams(location.search).get('preview-newyear')==='1'
   useEffect(()=>{const timer=window.setTimeout(()=>setShowLaunch(false),matchMedia('(prefers-reduced-motion: reduce)').matches?200:2250);return()=>window.clearTimeout(timer)},[])
   useEffect(()=>{
@@ -248,7 +249,7 @@ function App() {
     timer=window.setTimeout(show,700)
     return()=>window.clearTimeout(timer)
   },[])
-  const visibleEasterMessage=(import.meta.env.DEV?devEasterMessage:'')||easterMessage
+  const visibleEasterMessage=(import.meta.env.DEV?devEasterMessage:'')||kind.message
 
   useEffect(()=>{registerOfflineApp()
     const request=()=>{window.removeEventListener('pointerdown',request);window.removeEventListener('keydown',request);void requestDurableStorage()}
@@ -317,7 +318,7 @@ function App() {
       generation.current++
       objectUrls.forEach(url => URL.revokeObjectURL(url))
       objectUrls.length = 0
-      window.clearTimeout(noticeTimer.current);window.clearTimeout(easterTimer.current);window.clearTimeout(recovery.current.timer)
+      window.clearTimeout(noticeTimer.current);window.clearTimeout(recovery.current.timer)
     }
   }, [])
 
@@ -412,10 +413,6 @@ function App() {
     }
     setCatalogEnabled(name,!activeCatalogs.includes(name))
   }
-  const kindMoment=()=>{
-    const message=tryKindMessage()
-    if(message){setEasterMessage(message);window.clearTimeout(easterTimer.current);playKindSound();easterTimer.current=window.setTimeout(()=>setEasterMessage(''),7000)}
-  }
   const cancelRetry=()=>{window.clearTimeout(recovery.current.timer);recovery.current.timer=undefined}
   const pauseNative=()=>{recovery.current.wanted=false;pendingStart.current=false;generation.current++;playbackAbort.current?.abort();cancelRetry();setStreamStatus('');audio.current?.pause();if(audio.current&&audio.current.readyState>0&&recovery.current.resume===0)positionRef.current=audio.current.currentTime;setPlaying(false);setBusy(false);persistPlayback()}
   const scheduleRetry=(delay=10000)=>{
@@ -449,8 +446,9 @@ function App() {
   const promotePreview=()=>{
     if(!previewRef.current)return
     previewRef.current=false;setPreview(false);lastMain.current=active.current
-    if(queueRef.current?.order[queueRef.current.index]?.id!==active.current.id&&canQueue(active.current))
-      queueRef.current=makeQueue(viewQueue().filter(canQueue),active.current,shuffle)
+    const q=queueRef.current,aligned=q?.order.findIndex(t=>t.id===active.current.id)??-1
+    if(q&&aligned>=0)q.index=aligned
+    else if(canQueue(active.current))queueRef.current=makeQueue(viewQueue().filter(canQueue),active.current,shuffle)
   }
   const navigate = (next: Screen) => {
     promotePreview();setSourcesOpen(false);setQueueOpen(false)
@@ -475,7 +473,7 @@ function App() {
   const like = (track: Track) => {
     if(track.online){saveOnline(track.online);return}
     const exists=favorites.includes(track.id)
-    if(!exists&&screen!==0)kindMoment()
+    if(!exists&&(track.url||track.online))kind.favorite()
     setFavorites(previous => previous.includes(track.id)
       ? previous.filter(id => id !== track.id) : [...previous, track.id])
     if(exists&&screen===2&&collection==='favorites')offerUndo('Убрано из избранного',()=>setFavorites(prev=>prev.includes(track.id)?prev:[...prev,track.id]))
@@ -489,7 +487,7 @@ function App() {
       writeOnlineFavorites(next)
       setOnlineFavorites(next)
       if(!exists){
-        if(screen!==0)kindMoment();void requestDurableStorage()
+        kind.favorite();void requestDurableStorage()
         if(active.current.id===track.id)try{localStorage.setItem('zifa.v1.lastTrack',track.id)}catch{/* storage unavailable */}
       }
       if(!exists && previewRef.current && active.current.id===track.id && screen!==0){
@@ -543,7 +541,7 @@ function App() {
     if(track.source==='Apple Music')return
     rememberQuery()
     const downloaded=tracks.find(t=>t.id===offlineId(track))
-    if(downloaded){if(active.current.id===downloaded.id)togglePlayback();else chooseTrack(downloaded,false,shelf?.map(asTrack));return}
+    if(downloaded){if(active.current.id===downloaded.id)resumeFromList(downloaded,shelf?.map(asTrack));else chooseTrack(downloaded,false,shelf?.map(asTrack));return}
     const backend=onlineBackend(track)
     if(backend==='external'){
       if(providerTrack?.id===track.id && ((expanded&&screen===0)||screen===1))return
@@ -561,7 +559,7 @@ function App() {
       return
     }
     if(track.source==='Jamendo' && !jamendoId){setCatalogConfig('Jamendo');toast('Для прослушивания нужен Client ID Jamendo.');return}
-    if(active.current.id===track.id){togglePlayback();return}
+    if(active.current.id===track.id){resumeFromList(asTrack(track),shelf?.map(asTrack));return}
     chooseTrack(asTrack(track),screen===0&&!!searchTerm&&!onlineFavorites.some(t=>t.id===track.id),shelf?.map(asTrack))
   }
   const addLink = () => {
@@ -588,25 +586,32 @@ function App() {
       toast(id?'Client ID сохранён. Поиск Jamendo включён.':'Поиск Jamendo отключён, Client ID удалён.')
     } catch {toast('Не удалось сохранить Client ID.')}
   }
-  const select = (track: Track, autoplay = true, sample = false,resumeAt=0) => {
+  const select = (track: Track, autoplay = true, sample = false,resumeAt=0,continuous=false) => {
     if(track.online?.source==='Apple Music')return
+    kind.resetAudio()
     const id=++generation.current
     cancelRetry();pendingStart.current=autoplay;positionRef.current=resumeAt;recovery.current={wanted:autoplay,attempts:0,timer:undefined,resume:resumeAt};setStreamStatus('')
     playbackAbort.current?.abort();playbackAbort.current=null
     setProviderTrack(null)
     const player=audio.current
-    player?.pause()
-    // Cancel any old HTML media request, including a stream.
-    if(player){player.removeAttribute('src');player.load()}
+    const direct=track.online?streamEndpoint(track.online,jamendoId):track.url
+    // Keep the same HTML audio element and avoid a transient empty src when
+    // advancing an already-playing native queue. Assigning the next src cancels
+    // the previous media load itself. Ordinary selections retain the old path.
+    const keepSession=!!(continuous&&autoplay&&direct&&player?.getAttribute('src'))
+    if(!keepSession){
+      player?.pause()
+      if(player){player.removeAttribute('src');player.load()}
+    }
     active.current=track;activeTrackId.current=track.id
     previewRef.current=sample;setPreview(sample)
     if(!sample)lastMain.current=track
-    setCurrent(track);setElapsed(resumeAt);setLength(track.duration);setPlaying(false);setBusy(false);persistPlayback()
+    setCurrent(track);setElapsed(resumeAt);setLength(track.duration);if(!keepSession)setPlaying(false);setBusy(false);persistPlayback()
     if(!sample&&(track.stored||track.online&&onlineFavorites.some(t=>t.id===track.id)))try{localStorage.setItem('zifa.v1.lastTrack',track.id)}catch{ /* private mode */ }
     if(!player)return
     if(track.online){
       if(!autoplay)return
-      const url=streamEndpoint(track.online,jamendoId)
+      const url=direct
       if(!url){
         if(track.online.source==='Jamendo'&&jamendoId){
           const ctrl=new AbortController();playbackAbort.current=ctrl;setBusy(true)
@@ -629,7 +634,7 @@ function App() {
     if(autoplay){
       setBusy(true)
       void player.play().catch(()=>{
-        if(id===generation.current&&recovery.current.wanted){if(track.online&&(player.error?.code===2||!navigator.onLine))scheduleRetry(2000);else {recovery.current.wanted=false;pendingStart.current=false;cancelRetry();setStreamStatus('');toast(track.online?'Сервис не разрешил воспроизведение или нет связи.':'Не удалось воспроизвести файл.')}}
+        if(id===generation.current&&recovery.current.wanted){if(track.online&&(player.error?.code===2||!navigator.onLine))scheduleRetry(2000);else {recovery.current.wanted=false;pendingStart.current=false;setPlaying(false);cancelRetry();setStreamStatus('');toast(track.online?'Сервис не разрешил воспроизведение или нет связи.':'Не удалось воспроизвести файл.')}}
       }).finally(()=>{if(id===generation.current)setBusy(false)})
     }
   }
@@ -658,22 +663,35 @@ function App() {
   const defaultQueue=[...tracks.filter(t=>t.url),...playableOnline]
   const freshTrack=(t:Track)=>t.online?(tracks.find(local=>local.id===offlineId(t.online!))||t):tracks.find(local=>local.id===t.id)
   const eligible=(t:Track)=>{const fresh=freshTrack(t);return !!fresh&&canQueue(fresh)&&(!!fresh.url||navigator.onLine)}
+  const setTrackQueue=(track:Track,fromShelf?:Track[])=>{
+    if(canQueue(track)){
+      const list=(fromShelf||viewQueue()).map(t=>freshTrack(t)||t)
+      queueRef.current=makeQueue(list.filter(t=>canQueue(t)&&(t.id===track.id||(!t.online&&!track.online)||!sameRecording(t,track))),track,shuffle)
+    }
+  }
   const chooseTrack=(track:Track,sample=false,fromShelf?:Track[])=>{
-    rememberQuery()
-    if(canQueue(track))queueRef.current=makeQueue((fromShelf||viewQueue()).filter(t=>canQueue(t)&&(t.id===track.id||(!t.online&&!track.online)||!sameRecording(t,track))),track,shuffle)
-    kindMoment();select(track,true,sample)
+    rememberQuery();setTrackQueue(track,fromShelf)
+    select(track,true,sample)
+  }
+  const resumeFromList=(track:Track,fromShelf?:Track[])=>{
+    if(!playing&&!busy){setTrackQueue(track,fromShelf);persistPlayback()}
+    togglePlayback()
   }
   const step=(direction:-1|1,automatic=false)=>{
     promotePreview()
     const selected=active.current
+    const existing=queueRef.current
+    const aligned=existing?.order.findIndex(t=>t.id===selected.id)??-1
+    if(existing&&aligned>=0)existing.index=aligned
     if(!queueRef.current||queueRef.current.order[queueRef.current.index]?.id!==selected.id){
-      const list=defaultQueue.filter(eligible)
+      const context=viewQueue().map(t=>freshTrack(t)||t).filter(eligible)
+      const list=context.some(t=>t.id===selected.id)?context:defaultQueue.filter(eligible)
       if(!list.length){if(!automatic)toast('В очереди пока нет доступной музыки.');return}
-      if(!eligible(selected)){const next=direction===1?list[0]:list[list.length-1];queueRef.current=makeQueue(list,next,shuffle);select(next);return}
+      if(!eligible(selected)){const next=direction===1?list[0]:list[list.length-1];queueRef.current=makeQueue(list,next,shuffle);select(next,true,false,0,true);return}
       queueRef.current=makeQueue(list,selected,shuffle)
     }
     const next=advanceQueue(queueRef.current,direction,repeat,automatic,shuffle,eligible)
-    if(next){const fresh=freshTrack(next)!;if(fresh.id!==next.id){const q=queueRef.current;q.order[q.index]=fresh;q.original=q.original.map(t=>t.id===next.id?fresh:t)}select(fresh)}
+    if(next){const fresh=freshTrack(next)!;if(fresh.id!==next.id){const q=queueRef.current;q.order[q.index]=fresh;q.original=q.original.map(t=>t.id===next.id?fresh:t)}select(fresh,true,false,0,true)}
     else if(automatic){setPlaying(false);pendingStart.current=false;recovery.current.wanted=false;cancelRetry();persistPlayback()}
     else toast('Конец очереди.')
   }
@@ -790,7 +808,7 @@ function App() {
     if(!p)return
     if(p.entries.some(e=>e.id===entry.id||resolveEntry(e)?.id===track.id)){toast('Этот трек уже в плейлисте.');setPlaylistDialog(null);return}
     if(p.entries.length>=1000){toast('В плейлисте уже 1000 треков.');return}
-    if(commitLists(playlists.map(x=>x.id===id?{...x,entries:[...x.entries,entry]}:x))){setPlaylistDialog(null);toast('Добавлено в плейлист.');kindMoment()}
+    if(commitLists(playlists.map(x=>x.id===id?{...x,entries:[...x.entries,entry]}:x))){setPlaylistDialog(null);toast('Добавлено в плейлист.')}
   }
   const submitPlaylist=()=>{
     const name=playlistDraft.trim(),dialog=playlistDialog
@@ -802,7 +820,7 @@ function App() {
     if(playlists.length>=200){toast('Достигнут предел плейлистов.');return}
     const p=makePlaylist(name)
     if(dialog.track){const e=entryFor(dialog.track);if(!e.online&&!e.id.startsWith('local:')){toast('Сначала добавь настоящий трек.');return}p.entries=[e]}
-    if(commitLists([...playlists,p])){setPlaylistDialog(null);if(dialog.kind==='create')setPlaylistId(p.id);toast(dialog.track?'Трек добавлен в новый плейлист.':'Плейлист создан.');kindMoment()}
+    if(commitLists([...playlists,p])){setPlaylistDialog(null);if(dialog.kind==='create')setPlaylistId(p.id);toast(dialog.track?'Трек добавлен в новый плейлист.':'Плейлист создан.')}
   }
   const editEntry=(id:string,index:number,direction:-1|0|1)=>{
     const p=playlists.find(p=>p.id===id);if(!p)return
@@ -843,10 +861,10 @@ function App() {
   const playQueued=(index:number)=>{
     const q=queueRef.current,track=q&&freshTrack(q.order[index])
     if(!q||!track||!eligible(track)){toast('Трек пока недоступен.');return}
-    q.index=index;q.order[index]=track;select(track,true);setQueueOpen(false)
+    q.index=index;q.order[index]=track;select(track,true,false,0,true);setQueueOpen(false)
   }
   const row = (track: Track) => <div key={track.id} className={'track-row' + (track.id === current.id && !preview ? ' current' : '')}>
-    <button className="track-main" onClick={() => {if(screen===0){openTrackPlayer(track);return}rememberQuery();if(active.current.id===track.id&&track.url)togglePlayback();else chooseTrack(track)}} aria-label={'Выбрать ' + track.title}>
+    <button className="track-main" onClick={() => {if(screen===0){openTrackPlayer(track);return}rememberQuery();if(active.current.id===track.id&&track.url)resumeFromList(track);else chooseTrack(track)}} aria-label={'Выбрать ' + track.title}>
       <Cover track={track}/>
       <div className="track-info"><strong>{track.title}</strong><small>{track.artist}</small>
         <span className="source-line"><i className={'source-dot ' + (track.url ? 'local' : track.source.toLowerCase())}/>
@@ -857,7 +875,7 @@ function App() {
     </button>
     <button className={'icon-button '+(screen===0?'browse-heart ':'tiny ') + (favorites.includes(track.id) ? 'liked' : '')}
       onClick={() => like(track)} aria-label="Избранное" aria-pressed={favorites.includes(track.id)}><Heart size={screen===0?22:18} fill={favorites.includes(track.id) ? 'currentColor' : 'none'}/></button>
-      {screen===0?<button className="icon-button browse-play" aria-label={(track.id===current.id&&playing?'Пауза: ':'Play: ')+track.title} onClick={()=>{rememberQuery();if(active.current.id===track.id&&track.url)togglePlayback();else chooseTrack(track)}}>{track.id===current.id&&busy?<OrnamentLoader size={24}/>:track.id===current.id&&playing?<Pause size={22} fill="currentColor"/>:<Play size={22}/>}</button>:<button className="icon-button tiny" onClick={() => setMenu(track)} aria-label="Действия с треком"><MoreHorizontal size={19}/></button>}
+      {screen===0?<button className="icon-button browse-play" aria-label={(track.id===current.id&&playing?'Пауза: ':'Play: ')+track.title} onClick={()=>{rememberQuery();if(active.current.id===track.id&&track.url)resumeFromList(track);else chooseTrack(track)}}>{track.id===current.id&&busy?<OrnamentLoader size={24}/>:track.id===current.id&&playing?<Pause size={22} fill="currentColor"/>:<Play size={22}/>}</button>:<button className="icon-button tiny" onClick={() => setMenu(track)} aria-label="Действия с треком"><MoreHorizontal size={19}/></button>}
   </div>
 
   const onlineRow = (track: OnlineTrack,shelf?:OnlineTrack[]) => {
@@ -882,7 +900,7 @@ function App() {
         aria-label={`${liked?'Удалить из избранного':'Добавить в избранное'}: ${track.title}`} aria-pressed={liked}>
         <Heart size={screen===0?22:19} fill={liked?'currentColor':'none'}/>
       </button>
-      {canPlay?<button className={'icon-button online-play '+(screen===0?'browse-play':'tiny')} onClick={()=>{rememberQuery();if(existingLocal){if(active.current.id===existingLocal.id)togglePlayback();else chooseTrack(existingLocal,false,shelf?.map(asTrack))}else selectOnline(track,shelf)}}
+      {canPlay?<button className={'icon-button online-play '+(screen===0?'browse-play':'tiny')} onClick={()=>{rememberQuery();if(existingLocal){if(active.current.id===existingLocal.id)resumeFromList(existingLocal,shelf?.map(asTrack));else chooseTrack(existingLocal,false,shelf?.map(asTrack))}else selectOnline(track,shelf)}}
         aria-label={`${selected&&(playing||busy)?'Пауза':'Play'}: ${track.title}`} title={onlineBackend(track)==='external'?'Открыть плеер сервиса':selected&&playing?'Пауза':'Воспроизвести'}>
         {selected&&busy?<OrnamentLoader size={24}/>:selected&&playing?<Pause size={screen===0?22:19} fill="currentColor"/>:<Play size={screen===0?22:19}/>}
       </button>:<a className={'online-external '+(screen===0?'browse-play':'')} href={track.href} target="_blank" rel="noopener noreferrer" aria-label={`Слушать в ${track.source}: ${track.title}`}><ExternalLink size={screen===0?20:16}/></a>}
@@ -909,7 +927,7 @@ function App() {
     </div>
   }
 
-  useMediaSession({active:!!(current.url||current.online&&onlineBackend(current.online)==='audio')&&!providerTrack,track:current,playing,position:elapsed,duration:length,actions:{
+  const refreshMediaSession=useMediaSession({active:!!(current.url||current.online&&onlineBackend(current.online)==='audio')&&!providerTrack,track:current,playing,position:elapsed,duration:length,actions:{
     play:()=>resumeNative(),pause:()=>pauseNative(),stop:()=>{pauseNative();if(audio.current&&Number.isFinite(audio.current.duration))audio.current.currentTime=0;positionRef.current=0;setElapsed(0);persistPlayback()},
     next:()=>step(1),previous:()=>step(-1),seek:(seconds)=>{const p=audio.current;if(p&&Number.isFinite(p.duration)){p.currentTime=Math.max(0,Math.min(p.duration,seconds));positionRef.current=p.currentTime;setElapsed(p.currentTime);persistPlayback()}}
   }})
@@ -917,9 +935,9 @@ function App() {
     <input ref={input} type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden disabled={loading || importing} onChange={event => { void importFiles(event) }}/>
     <audio ref={audio} loop={repeat==='one' && !preview} preload="none"
       onPlay={()=>{if(!recovery.current.wanted){audio.current?.pause();return}setPlaying(true)}}
-      onPause={()=>{const p=audio.current;if(!p?.paused)return;setPlaying(false);if(!pendingStart.current&&!p.ended){recovery.current.wanted=false;cancelRetry();persistPlayback()}}}
+      onPause={()=>{const p=audio.current;if(!p?.paused||pendingStart.current&&recovery.current.wanted)return;setPlaying(false);if(!pendingStart.current&&!p.ended){recovery.current.wanted=false;cancelRetry();persistPlayback()}}}
       onTimeUpdate={()=>{const p=audio.current;if(!p||recovery.current.resume>0||!p.getAttribute('src'))return;positionRef.current=p.currentTime;setElapsed(p.currentTime);if(Date.now()-lastMemoryWrite.current>4000){lastMemoryWrite.current=Date.now();persistPlayback()}}}
-      onPlaying={()=>{if(!recovery.current.wanted){audio.current?.pause();return}pendingStart.current=false;setPlaying(true);cancelRetry();setStreamStatus('')}}
+      onPlaying={()=>{if(!recovery.current.wanted){audio.current?.pause();return}pendingStart.current=false;setPlaying(true);cancelRetry();setStreamStatus('');kind.onPlaying(active.current.id);refreshMediaSession()}}
       onWaiting={()=>scheduleRetry()} onStalled={()=>scheduleRetry()}
       onLoadedMetadata={() => {
         const p=audio.current,r=recovery.current
@@ -1194,7 +1212,6 @@ function App() {
           {linkError && <p role="alert" className="link-error">{linkError}</p>}
           <button type="submit" className="import-button"><CirclePlus size={18}/> Добавить к себе</button>
         </form>}
-        <button className="add-option" onClick={()=>{setAdding(false);setCollection('playlists');setPlaylistId(null);openPlaylist()}}><span className="add-icon"><ListPlus size={23}/></span><span>Создать плейлист</span><ChevronRight size={18}/></button>
       </section>
     </div>}
     {playlistDialog&&<div className="modal-backdrop" onClick={()=>setPlaylistDialog(null)}>
